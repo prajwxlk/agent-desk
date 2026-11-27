@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Session B1, hover to start</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&display=swap">
+<style>
+body{margin:0;background:#FFFFFF}
+a{color:#0A0A0A}a:hover{color:#404040}
+.hv:hover{background:#F5F5F5!important}.bar:hover{background:#F0F0F0!important}.pr:hover .fr{border-color:#A3A3A3!important}
+@media(max-width:860px){.app{height:auto!important;overflow:visible!important}.cols{flex-direction:column!important}.pairs{grid-template-columns:minmax(0,1fr)!important}}
+</style>
+</helmet>
+<div class="app" style="position: relative; height: 100vh; min-height: 720px; display: flex; overflow: hidden; background: #FFFFFF; color: #0A0A0A; font-family: Geist, Inter, system-ui, sans-serif">
+
+<aside style="width: 56px; flex: none; box-sizing: border-box; background: #FAFAFA; border-right: 1px solid #E5E5E5; padding: 14px 0; display: flex; flex-direction: column; align-items: center; gap: 6px">
+<span aria-hidden="true" style="width: 24px; height: 24px; border-radius: 6px; background: #171717; margin-bottom: 10px"></span>
+<a href="Main.dc.html" aria-label="All sessions" style="width: 36px; height: 36px; border-radius: 8px; display: flex; align-items: center; justify-content: center; color: #0A0A0A"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="14" width="7" height="7" rx="1"></rect><rect x="3" y="14" width="7" height="7" rx="1"></rect></svg></a>
+<button onClick="{{ openCtx }}" aria-label="Context notes" style="width: 36px; height: 36px; border-radius: 8px; border: 0; background: transparent; color: #0A0A0A; cursor: pointer; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"></path><path d="M14 2v4a2 2 0 0 0 2 2h4M10 9H8M16 13H8M16 17H8"></path></svg></button>
+</aside>
+
+<div style="flex: 1; min-width: 0; display: flex; flex-direction: column">
+<header style="flex: none; padding: 24px 40px 0">
+<div style="display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px">
+<div style="min-width: 0">
+<div style="font-size: 13px; color: #737373"><a href="Main.dc.html" style="color: #737373">Sessions</a> / RankHive · Worktree</div>
+<h1 style="margin: 4px 0 0; font-size: 22px; font-weight: 600; letter-spacing: -0.01em">Rebuild the pricing page</h1>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center">
+<span style="font-size: 13px; color: #737373">1 of 3 need you</span>
+<a href="SessionB1Hover.dc.html" aria-label="Next session that needs you" style="width: 36px; height: 36px; box-sizing: border-box; border-radius: 8px; border: 1px solid #E5E5E5; display: flex; align-items: center; justify-content: center; color: #0A0A0A"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"></path></svg></a>
+<button onClick="{{ openCode }}" style="height: 36px; padding: 0 14px; border-radius: 8px; border: 1px solid #E5E5E5; background: #FFFFFF; font: inherit; font-size: 14px; font-weight: 500; color: #0A0A0A; cursor: pointer">Open in Claude Code</button>
+</div>
+</div>
+<p style="margin: 8px 0 0; max-width: 110ch; font-size: 15px; line-height: 1.5; color: #262626"><span style="margin-right: 8px; color: #737373">Goal</span>Make the three plans comparable at a glance, so a visitor can pick one without scrolling. <button onClick="{{ openGoal }}" style="margin-left: 6px; padding: 0; border: 0; background: transparent; font: inherit; font-size: 13px; color: #737373; text-decoration: underline; text-underline-offset: 3px; cursor: pointer">2 of 4 checks met</button><button onClick="{{ openCtx }}" style="margin-left: 12px; padding: 0; border: 0; background: transparent; font: inherit; font-size: 13px; color: #737373; text-decoration: underline; text-underline-offset: 3px; cursor: pointer">Reads 3 notes</button></p>
+</header>
+
+<div class="cols" style="flex: 1; min-height: 0; overflow: auto; display: flex; align-items: flex-start; gap: 56px; padding: 36px 40px 32px">
+<div style="flex: 0 1 580px; min-width: 0; display: flex; flex-direction: column">
+<section aria-labelledby="q" style="display: flex; flex-direction: column; gap: 14px">
+<div style="font-size: 13px; font-weight: 600; color: {{ qLabelFg }}">{{ qLabel }}</div>
+<h2 id="q" style="margin: 0; font-size: 32px; font-weight: 600; line-height: 1.15; letter-spacing: -0.02em">Show annual prices by default?</h2>
+<p style="margin: 0 0 6px; font-size: 15px; line-height: 1.55; color: #404040">The page opens on monthly prices today. Opening on annual shows the lower number first, but some visitors may feel misled when they switch.</p>
+<sc-if value="{{ unanswered }}" hint-placeholder-val="{{ true }}">
+<div style="display: flex; flex-direction: column; gap: 8px">
+<sc-for list="{{ opts }}" as="o" hint-placeholder-count="3">
+<button onClick="{{ o.pick }}" class="hv" style="display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; box-sizing: border-box; padding: 12px 14px; border-radius: 10px; border: 1px solid {{ o.bd }}; background: #FFFFFF; font: inherit; color: #0A0A0A; cursor: pointer; text-align: left"><span><span style="display: block; font-size: 15px; font-weight: 500">{{ o.title }}</span><span style="display: block; margin-top: 2px; font-size: 13px; color: #737373">{{ o.hint }}</span></span><sc-if value="{{ o.hasTag }}" hint-placeholder-val="{{ false }}"><span style="flex: none; font-size: 12px; font-weight: 500; padding: 2px 8px; border-radius: 6px; background: #171717; color: #FAFAFA">{{ o.tag }}</span></sc-if></button>
+</sc-for>
+<div style="display: flex; gap: 8px">
+<input type="text" aria-label="Your own answer" placeholder="Or type your own answer" value="{{ custom }}" onChange="{{ onType }}" style="flex: 1; min-width: 0; height: 44px; box-sizing: border-box; padding: 0 14px; border: 1px solid #D4D4D4; border-radius: 10px; font: inherit; font-size: 15px; color: #0A0A0A">
+<button onClick="{{ sendCustom }}" style="height: 44px; padding: 0 16px; border-radius: 10px; border: 1px solid #E5E5E5; background: #FFFFFF; font: inherit; font-size: 14px; font-weight: 500; color: #0A0A0A; cursor: pointer">Send</button>
+</div>
+<sc-if value="{{ customErr }}" hint-placeholder-val="{{ false }}"><p role="alert" style="margin: 0; font-size: 13px; color: #B91C1C">Type an answer first.</p></sc-if>
+</div>
+</sc-if>
+<sc-if value="{{ answered }}" hint-placeholder-val="{{ false }}">
+<div role="status" style="display: flex; flex-direction: column; gap: 8px; padding: 16px; border-radius: 10px; background: #F5F5F5">
+<div style="font-size: 16px; font-weight: 600">{{ ansHead }}</div>
+<div style="font-size: 14px; line-height: 1.5; color: #404040">{{ ansBody }}</div>
+<div><button onClick="{{ undo }}" style="height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid #D4D4D4; background: #FFFFFF; font: inherit; font-size: 13px; font-weight: 500; color: #0A0A0A; cursor: pointer">Change answer</button></div>
+</div>
+</sc-if>
+</section>
+<p style="margin: 24px 0 0; font-size: 12px; color: #737373">Sample session. Grey frames stand in for screenshots.</p>
+</div>
+<div style="flex: 1; min-width: 0; max-width: 660px; margin-left: auto; display: flex; flex-direction: column; gap: 26px">
+<section aria-labelledby="h-log">
+<div style="display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 0 6px 8px"><h2 id="h-log" style="margin: 0; font-size: 13px; font-weight: 500; color: #737373">Changes</h2><button onClick="{{ openChanges }}" style="padding: 0; border: 0; background: transparent; font: inherit; font-size: 13px; color: #737373; text-decoration: underline; text-underline-offset: 3px; cursor: pointer">6 files changed, tests pass</button></div>
+<ul style="margin: 0; padding: 0; list-style: none">
+<sc-for list="{{ log }}" as="r" hint-placeholder-count="4">
+<li style="border-top: 1px solid #F0F0F0"><div style="display: flex; align-items: center; gap: 10px; min-height: 33px; padding: 0 6px; font-size: 14px"><span aria-hidden="true" style="flex: none; width: 16px; height: 16px; box-sizing: border-box; border-radius: 50%; background: {{ r.dotBg }}; border: 1.5px solid {{ r.dotBd }}; display: flex; align-items: center; justify-content: center"><sc-if value="{{ r.isDone }}" hint-placeholder-val="{{ false }}"><svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"></path></svg></sc-if></span><span style="flex: 1; min-width: 0; font-weight: {{ r.fw }}">{{ r.name }}</span><span style="flex: none; font-size: 13px; color: {{ r.noteFg }}">{{ r.note }}</span></div></li>
+</sc-for>
+</ul>
+<div style="padding: 14px 6px 6px; font-size: 12px; font-weight: 500; color: #737373">Found along the way, not asked for</div>
+<ul style="margin: 0; padding: 0; list-style: none">
+<sc-for list="{{ found }}" as="r" hint-placeholder-count="2">
+<li onMouseEnter="{{ r.enter }}" onMouseLeave="{{ leaveHc }}" style="position: relative; border-top: 1px solid #F0F0F0">
+<button onClick="{{ r.enter }}" onFocus="{{ r.enter }}" aria-expanded="{{ r.open }}" class="hv" style="display: flex; align-items: center; gap: 10px; width: 100%; box-sizing: border-box; min-height: 33px; padding: 0 6px; border: 0; border-radius: 6px; background: {{ r.rowBg }}; font: inherit; font-size: 14px; color: #0A0A0A; cursor: pointer; text-align: left"><span aria-hidden="true" style="flex: none; width: 16px; height: 16px; box-sizing: border-box; border-radius: 50%; background: {{ r.dotBg }}; border: 1.5px solid {{ r.dotBd }}; display: flex; align-items: center; justify-content: center"><sc-if value="{{ r.isDone }}" hint-placeholder-val="{{ false }}"><svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"></path></svg></sc-if></span><span style="flex: 1; min-width: 0">{{ r.name }}</span><span style="flex: none; font-size: 13px; color: #737373">{{ r.note }}</span><sc-if value="{{ r.startable }}" hint-placeholder-val="{{ true }}"><span style="flex: none; display: inline-flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 500"><span aria-hidden="true" style="flex: none; display: inline-flex"><svg width="11" height="11" viewBox="0 0 24 24" fill="#0A0A0A" stroke="#0A0A0A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3l14 9-14 9z"></path></svg></span>Start</span></sc-if></button>
+<sc-if value="{{ r.open }}" hint-placeholder-val="{{ false }}">
+<div style="position: absolute; right: 0; top: 100%; z-index: 20; width: 430px; max-width: 100%; padding-top: 4px">
+<div style="box-sizing: border-box; padding: 16px; background: #FFFFFF; border: 1px solid #D4D4D4; border-radius: 12px; box-shadow: 0 16px 40px rgba(0,0,0,.16); display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 12px"><div style="min-width: 0"><div style="font-size: 15px; font-weight: 600; line-height: 1.3">{{ r.name }}</div><div style="margin-top: 2px; font-size: 12px; color: #737373">{{ r.origin }}</div></div><button onClick="{{ leaveHc }}" aria-label="Close" style="flex: none; width: 26px; height: 26px; border-radius: 6px; border: 0; background: transparent; cursor: pointer; display: flex; align-items: center; justify-content: center"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#737373" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"></path></svg></button></div>
+<div style="display: grid; grid-template-columns: 78px minmax(0, 1fr); gap: 6px 10px; font-size: 13px; line-height: 1.5"><span style="color: #737373">{{ r.l1 }}</span><span>{{ r.t1 }}</span><span style="color: #737373">{{ r.l2 }}</span><span>{{ r.t2 }}</span></div>
+<sc-if value="{{ r.startable }}" hint-placeholder-val="{{ true }}">
+<div style="display: flex; flex-wrap: wrap; gap: 6px; padding-top: 2px"><button onClick="{{ r.here }}" style="height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid #E5E5E5; background: #FFFFFF; font: inherit; font-size: 13px; font-weight: 500; color: #0A0A0A; cursor: pointer">Start here</button><button onClick="{{ r.tree }}" style="height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid #171717; background: #171717; font: inherit; font-size: 13px; font-weight: 500; color: #FAFAFA; cursor: pointer">Start in new worktree</button><button onClick="{{ r.cloud }}" style="height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid #E5E5E5; background: #FFFFFF; font: inherit; font-size: 13px; font-weight: 500; color: #0A0A0A; cursor: pointer">Start in cloud</button></div>
+</sc-if>
+<sc-if value="{{ r.fixed }}" hint-placeholder-val="{{ false }}">
+<div><button onClick="{{ openChanges }}" style="height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid #E5E5E5; background: #FFFFFF; font: inherit; font-size: 13px; font-weight: 500; color: #0A0A0A; cursor: pointer">See this change</button></div>
+</sc-if>
+</div>
+</div>
+</sc-if>
+</li>
+</sc-for>
+</ul>
+<div style="padding: 14px 6px 6px; font-size: 12px; font-weight: 500; color: #737373">Suggested next</div>
+<ul style="margin: 0; padding: 0; list-style: none">
+<sc-for list="{{ sugg }}" as="r" hint-placeholder-count="2">
+<li onMouseEnter="{{ r.enter }}" onMouseLeave="{{ leaveHc }}" style="position: relative; border-top: 1px solid #F0F0F0">
+<button onClick="{{ r.enter }}" onFocus="{{ r.enter }}" aria-expanded="{{ r.open }}" class="hv" style="display: flex; align-items: center; gap: 10px; width: 100%; box-sizing: border-box; min-height: 33px; padding: 0 6px; border: 0; border-radius: 6px; background: {{ r.rowBg }}; font: inherit; font-size: 14px; color: #0A0A0A; cursor: pointer; text-align: left"><span aria-hidden="true" style="flex: none; width: 16px; height: 16px; box-sizing: border-box; border-radius: 50%; background: {{ r.dotBg }}; border: 1.5px solid {{ r.dotBd }}; display: flex; align-items: center; justify-content: center"><sc-if value="{{ r.isDone }}" hint-placeholder-val="{{ false }}"><svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"></path></svg></sc-if></span><span style="flex: 1; min-width: 0">{{ r.name }}</span><span style="flex: none; font-size: 13px; color: #737373">{{ r.note }}</span><sc-if value="{{ r.startable }}" hint-placeholder-val="{{ true }}"><span style="flex: none; display: inline-flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 500"><span aria-hidden="true" style="flex: none; display: inline-flex"><svg width="11" height="11" viewBox="0 0 24 24" fill="#0A0A0A" stroke="#0A0A0A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3l14 9-14 9z"></path></svg></span>Start</span></sc-if></button>
+<sc-if value="{{ r.open }}" hint-placeholder-val="{{ false }}">
+<div style="position: absolute; right: 0; top: 100%; z-index: 20; width: 430px; max-width: 100%; padding-top: 4px">
+<div style="box-sizing: border-box; padding: 16px; background: #FFFFFF; border: 1px solid #D4D4D4; border-radius: 12px; box-shadow: 0 16px 40px rgba(0,0,0,.16); display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 12px"><div style="min-width: 0"><div style="font-size: 15px; font-weight: 600; line-height: 1.3">{{ r.name }}</div><div style="margin-top: 2px; font-size: 12px; color: #737373">{{ r.origin }}</div></div><button onClick="{{ leaveHc }}" aria-label="Close" style="flex: none; width: 26px; height: 26px; border-radius: 6px; border: 0; background: transparent; cursor: pointer; display: flex; align-items: center; justify-content: center"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#737373" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"></path></svg></button></div>
+<div style="display: grid; grid-template-columns: 78px minmax(0, 1fr); gap: 6px 10px; font-size: 13px; line-height: 1.5"><span style="color: #737373">{{ r.l1 }}</span><span>{{ r.t1 }}</span><span style="color: #737373">{{ r.l2 }}</span><span>{{ r.t2 }}</span></div>
+<sc-if value="{{ r.startable }}" hint-placeholder-val="{{ true }}">
+<div style="display: flex; flex-wrap: wrap; gap: 6px; padding-top: 2px"><button onClick="{{ r.here }}" style="height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid #E5E5E5; background: #FFFFFF; font: inherit; font-size: 13px; font-weight: 500; color: #0A0A0A; cursor: pointer">Start here</button><button onClick="{{ r.tree }}" style="height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid #171717; background: #171717; font: inherit; font-size: 13px; font-weight: 500; color: #FAFAFA; cursor: pointer">Start in new worktree</button><button onClick="{{ r.cloud }}" style="height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid #E5E5E5; background: #FFFFFF; font: inherit; font-size: 13px; font-weight: 500; color: #0A0A0A; cursor: pointer">Start in cloud</button></div>
+</sc-if>
+<sc-if value="{{ r.fixed }}" hint-placeholder-val="{{ false }}">
+<div><button onClick="{{ openChanges }}" style="height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid #E5E5E5; background: #FFFFFF; font: inherit; font-size: 13px; font-weight: 500; color: #0A0A0A; cursor: pointer">See this change</button></div>
+</sc-if>
+</div>
+</div>
+</sc-if>
+</li>
+</sc-for>
+</ul>
+</section>
+<section aria-labelledby="h-ba" style="border: 1px solid #E5E5E5; border-radius: 12px; overflow: hidden">
+<div style="padding: 14px 14px 0">
+<div style="display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding-bottom: 12px"><h2 id="h-ba" style="margin: 0; font-size: 13px; font-weight: 500; color: #737373">Before and after</h2><span style="font-size: 13px; color: #737373">1 of 2 captured</span></div>
+<div class="pairs" style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px">
+<button onClick="{{ openBa1 }}" class="pr" aria-label="Plan cards, before and after. Open in detail." style="display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 0; border: 0; background: transparent; font: inherit; color: #0A0A0A; cursor: pointer; text-align: left"><span style="font-size: 14px; font-weight: 500">Plan cards</span><span style="display: flex; align-items: flex-start; gap: 8px"><span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px"><span aria-hidden="true" class="fr" style="display: flex; flex-direction: column; justify-content: center; gap: 5px; height: 96px; box-sizing: border-box; padding: 10px; border-radius: 8px; background: #F5F5F5; border: 1px solid #E5E5E5"><span style="height: 4px; width: 34%; border-radius: 2px; background: #A3A3A3"></span><span style="height: 4px; width: 92%; border-radius: 2px; background: #D4D4D4"></span><span style="height: 4px; width: 78%; border-radius: 2px; background: #D4D4D4"></span><span style="height: 4px; width: 30%; border-radius: 2px; background: #A3A3A3"></span><span style="height: 4px; width: 88%; border-radius: 2px; background: #D4D4D4"></span><span style="height: 4px; width: 60%; border-radius: 2px; background: #D4D4D4"></span></span><span style="font-size: 12px; color: #737373">Before</span></span><span aria-hidden="true" style="flex: none; display: inline-flex; margin-top: 41px"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#737373" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"></path></svg></span><span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px"><span aria-hidden="true" class="fr" style="display: flex; gap: 6px; height: 96px; box-sizing: border-box; padding: 10px; border-radius: 8px; background: #F5F5F5; border: 1px solid #E5E5E5"><span style="flex: 1; border-radius: 6px; background: #FFFFFF; border: 1px solid #D4D4D4"></span><span style="flex: 1; border-radius: 6px; background: #FFFFFF; border: 2px solid #171717"></span><span style="flex: 1; border-radius: 6px; background: #FFFFFF; border: 1px solid #D4D4D4"></span></span><span style="font-size: 12px; color: #737373">After</span></span></span></button>
+<button onClick="{{ openBa2 }}" class="pr" aria-label="Monthly and annual toggle, before and after. Open in detail." style="display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 0; border: 0; background: transparent; font: inherit; color: #0A0A0A; cursor: pointer; text-align: left"><span style="font-size: 14px; font-weight: 500">Monthly and annual toggle</span><span style="display: flex; align-items: flex-start; gap: 8px"><span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px"><span aria-hidden="true" class="fr" style="display: flex; gap: 6px; height: 96px; box-sizing: border-box; padding: 10px; border-radius: 8px; background: #F5F5F5; border: 1px solid #E5E5E5"><span style="flex: 1; border-radius: 6px; background: #FFFFFF; border: 1px solid #D4D4D4"></span><span style="flex: 1; border-radius: 6px; background: #FFFFFF; border: 2px solid #171717"></span><span style="flex: 1; border-radius: 6px; background: #FFFFFF; border: 1px solid #D4D4D4"></span></span><span style="font-size: 12px; color: #737373">Before</span></span><span aria-hidden="true" style="flex: none; display: inline-flex; margin-top: 41px"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#737373" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"></path></svg></span><span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px"><span class="fr" style="display: flex; align-items: center; justify-content: center; text-align: center; height: 96px; box-sizing: border-box; padding: 10px; border-radius: 8px; border: 1px dashed #A3A3A3; font-size: 12px; line-height: 1.4; color: #525252">Appears when this task is done</span><span style="font-size: 12px; color: #737373">After, not captured yet</span></span></span></button>
+</div>
+</div>
+<button onClick="{{ openBa1 }}" class="bar" style="display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; height: 42px; margin-top: 14px; border: 0; border-top: 1px solid #E5E5E5; background: #FAFAFA; font: inherit; font-size: 14px; font-weight: 500; color: #0A0A0A; cursor: pointer"><span aria-hidden="true" style="flex: none; display: inline-flex"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0A0A0A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"></path></svg></span>See both before and after in detail</button>
+</section>
+</div>
+</div>
+</div>
+
+<sc-if value="{{ isDlg }}" hint-placeholder-val="{{ false }}">
+<div style="position: absolute; inset: 0; z-index: 30; background: rgba(10,10,10,.5); display: flex; align-items: center; justify-content: center; padding: 24px">
+<div role="dialog" aria-modal="true" aria-labelledby="t-dlg" style="width: 600px; max-width: 100%; max-height: 100%; overflow: auto; box-sizing: border-box; background: #FFFFFF; border: 1px solid #E5E5E5; border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 14px; box-shadow: 0 10px 30px rgba(0,0,0,.15)">
+<div style="display: flex; justify-content: space-between; align-items: center; gap: 12px"><h2 id="t-dlg" style="margin: 0; font-size: 18px; font-weight: 600">{{ d.title }}</h2><button onClick="{{ close }}" style="height: 32px; padding: 0 10px; border-radius: 8px; border: 1px solid #E5E5E5; background: #FFFFFF; font: inherit; font-size: 13px; color: #0A0A0A; cursor: pointer">Close</button></div>
+<p style="margin: 0; font-size: 15px; line-height: 1.6; color: #262626">{{ d.intro }}</p>
+<sc-if value="{{ d.modes }}" hint-placeholder-val="{{ false }}">
+<div role="group" aria-label="Run in" style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px">
+<sc-for list="{{ modes }}" as="m" hint-placeholder-count="3">
+<button onClick="{{ m.pick }}" aria-pressed="{{ m.on }}" style="padding: 10px 12px; border-radius: 8px; border: 1px solid {{ m.bd }}; background: {{ m.bg }}; font: inherit; color: {{ m.fg }}; cursor: pointer; text-align: left"><span style="display: block; font-size: 14px; font-weight: 500">{{ m.label }}</span><span style="display: block; margin-top: 2px; font-size: 12px; line-height: 1.35; color: {{ m.sub }}">{{ m.hint }}</span></button>
+</sc-for>
+</div>
+</sc-if>
+<ul style="margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; font-size: 14px">
+<sc-for list="{{ d.rows }}" as="r" hint-placeholder-count="4">
+<li style="display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 30px; padding: 7px 0; border-top: 1px solid #F0F0F0"><span style="min-width: 0">{{ r.name }}</span><span style="flex: none; display: flex; align-items: center; gap: 10px"><span style="font-size: 13px; color: #737373">{{ r.note }}</span><sc-if value="{{ r.hasAct }}" hint-placeholder-val="{{ false }}"><button onClick="{{ r.act }}" style="height: 30px; padding: 0 12px; border-radius: 8px; border: 1px solid #E5E5E5; background: #FFFFFF; font: inherit; font-size: 13px; font-weight: 500; color: #0A0A0A; cursor: pointer">Start</button></sc-if></span></li>
+</sc-for>
+</ul>
+<sc-if value="{{ d.note }}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; flex-direction: column; gap: 8px"><label for="snote" style="font-size: 14px; font-weight: 500">Add a note</label><textarea id="snote" rows="3" placeholder="Paste a note, link or decision" style="padding: 8px 12px; border: 1px solid #D4D4D4; border-radius: 8px; font: inherit; font-size: 14px; resize: none"></textarea><div style="display: flex; justify-content: flex-end"><button onClick="{{ addNote }}" style="height: 36px; padding: 0 14px; border-radius: 8px; border: 1px solid #171717; background: #171717; font: inherit; font-size: 14px; font-weight: 500; color: #FAFAFA; cursor: pointer">Add note</button></div></div>
+</sc-if>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{ isBa }}" hint-placeholder-val="{{ false }}">
+<div style="position: absolute; inset: 0; z-index: 30; background: rgba(10,10,10,.5); display: flex; align-items: center; justify-content: center; padding: 24px">
+<div role="dialog" aria-modal="true" aria-labelledby="t-ba" style="width: 980px; max-width: 100%; max-height: 100%; overflow: auto; box-sizing: border-box; background: #FFFFFF; border: 1px solid #E5E5E5; border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 16px; box-shadow: 0 10px 30px rgba(0,0,0,.15)">
+<div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px"><h2 id="t-ba" style="margin: 0; font-size: 18px; font-weight: 600">Before and after</h2>
+<div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center">
+<div role="group" aria-label="Change" style="display: flex; gap: 2px; padding: 3px; border-radius: 10px; background: #F5F5F5">
+<button onClick="{{ t1.pick }}" aria-pressed="{{ t1.on }}" style="height: 30px; padding: 0 12px; border-radius: 8px; border: 0; background: {{ t1.bg }}; box-shadow: {{ t1.shadow }}; font: inherit; font-size: 13px; font-weight: 500; color: #0A0A0A; cursor: pointer">Plan cards</button>
+<button onClick="{{ t2.pick }}" aria-pressed="{{ t2.on }}" style="height: 30px; padding: 0 12px; border-radius: 8px; border: 0; background: {{ t2.bg }}; box-shadow: {{ t2.shadow }}; font: inherit; font-size: 13px; font-weight: 500; color: #0A0A0A; cursor: pointer">Monthly and annual toggle</button>
+</div>
+<button onClick="{{ close }}" style="height: 32px; padding: 0 10px; border-radius: 8px; border: 1px solid #E5E5E5; background: #FFFFFF; font: inherit; font-size: 13px; color: #0A0A0A; cursor: pointer">Close</button>
+</div></div>
+<sc-if value="{{ t1.on }}" hint-placeholder-val="{{ true }}">
+<div style="display: flex; flex-wrap: wrap; gap: 16px">
+<figure style="margin: 0; flex: 1 1 300px; min-width: 0; display: flex; flex-direction: column; gap: 8px"><span role="img" aria-label="Before: each plan as a stacked paragraph" style="display: flex; flex-direction: column; justify-content: center; gap: 12px; height: 300px; box-sizing: border-box; padding: 32px; border-radius: 8px; background: #F5F5F5; border: 1px solid #E5E5E5"><span style="height: 10px; width: 34%; border-radius: 2px; background: #A3A3A3"></span><span style="height: 10px; width: 92%; border-radius: 2px; background: #D4D4D4"></span><span style="height: 10px; width: 78%; border-radius: 2px; background: #D4D4D4"></span><span style="height: 10px; width: 30%; border-radius: 2px; background: #A3A3A3"></span><span style="height: 10px; width: 88%; border-radius: 2px; background: #D4D4D4"></span><span style="height: 10px; width: 60%; border-radius: 2px; background: #D4D4D4"></span></span><figcaption style="font-size: 14px; color: #737373"><strong style="font-weight: 600; color: #0A0A0A">Before</strong> · plans as paragraphs</figcaption></figure>
+<figure style="margin: 0; flex: 1 1 300px; min-width: 0; display: flex; flex-direction: column; gap: 8px"><span role="img" aria-label="After: three plan cards side by side, the middle one marked" style="display: flex; gap: 13px; height: 300px; box-sizing: border-box; padding: 32px; border-radius: 8px; background: #F5F5F5; border: 1px solid #E5E5E5"><span style="flex: 1; border-radius: 6px; background: #FFFFFF; border: 1px solid #D4D4D4"></span><span style="flex: 1; border-radius: 6px; background: #FFFFFF; border: 2px solid #171717"></span><span style="flex: 1; border-radius: 6px; background: #FFFFFF; border: 1px solid #D4D4D4"></span></span><figcaption style="font-size: 14px; color: #737373"><strong style="font-weight: 600; color: #0A0A0A">After</strong> · three cards, one marked</figcaption></figure>
+</div>
+<div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px"><span style="font-size: 13px; color: #737373">Captured at the start and end of the task.</span><div style="display: flex; gap: 8px"><button onClick="{{ askChange }}" style="height: 36px; padding: 0 14px; border-radius: 8px; border: 1px solid #E5E5E5; background: #FFFFFF; font: inherit; font-size: 14px; font-weight: 500; color: #0A0A0A; cursor: pointer">Ask for a change</button><button onClick="{{ looksRight }}" style="height: 36px; padding: 0 14px; border-radius: 8px; border: 1px solid #171717; background: #171717; font: inherit; font-size: 14px; font-weight: 500; color: #FAFAFA; cursor: pointer">Looks right</button></div></div>
+</sc-if>
+<sc-if value="{{ t2.on }}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; flex-wrap: wrap; gap: 16px">
+<figure style="margin: 0; flex: 1 1 300px; min-width: 0; display: flex; flex-direction: column; gap: 8px"><span role="img" aria-label="Before: plan cards with no toggle" style="display: flex; gap: 13px; height: 300px; box-sizing: border-box; padding: 32px; border-radius: 8px; background: #F5F5F5; border: 1px solid #E5E5E5"><span style="flex: 1; border-radius: 6px; background: #FFFFFF; border: 1px solid #D4D4D4"></span><span style="flex: 1; border-radius: 6px; background: #FFFFFF; border: 2px solid #171717"></span><span style="flex: 1; border-radius: 6px; background: #FFFFFF; border: 1px solid #D4D4D4"></span></span><figcaption style="font-size: 14px; color: #737373"><strong style="font-weight: 600; color: #0A0A0A">Before</strong> · monthly prices only</figcaption></figure>
+<figure style="margin: 0; flex: 1 1 300px; min-width: 0; display: flex; flex-direction: column; gap: 8px"><span style="display: flex; align-items: center; justify-content: center; text-align: center; height: 300px; box-sizing: border-box; padding: 32px; border-radius: 8px; border: 1px dashed #A3A3A3; font-size: 14px; line-height: 1.4; color: #525252">The after picture appears when this task is done. It is waiting on your answer.</span><figcaption style="font-size: 14px; color: #737373"><strong style="font-weight: 600; color: #0A0A0A">After</strong> · not captured yet</figcaption></figure>
+</div>
+</sc-if>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{ hasToast }}" hint-placeholder-val="{{ false }}">
+<div role="status" style="position: absolute; z-index: 40; right: 24px; bottom: 24px; padding: 12px 16px; border-radius: 10px; background: #171717; color: #FAFAFA; font-size: 14px; box-shadow: 0 10px 30px rgba(0,0,0,.2)">{{ toast }}</div>
+</sc-if>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+renderVals() {
+const ST = 'ask', HC0 = 'faq';
+const s = this.state || {};
+const set = (o) => () => this.setState(o);
+const done = ST === 'done', run = ST === 'run';
+const ans = !!s.answer;
+const mode = s.mode || 'tree';
+const modes = [['here', 'Here', 'This session keeps the folder'], ['tree', 'New worktree', 'An isolated copy of the repo'], ['cloud', 'Cloud', 'Keeps running when this computer is off']].map((m) => ({ label: m[1], hint: m[2], on: mode === m[0], bg: mode === m[0] ? '#171717' : '#FFFFFF', bd: mode === m[0] ? '#171717' : '#E5E5E5', fg: mode === m[0] ? '#FAFAFA' : '#0A0A0A', sub: mode === m[0] ? '#D4D4D4' : '#737373', pick: set({ mode: m[0] }) }));
+const R = (name, note) => ({ name: name, note: note || '', act: null, hasAct: false });
+const open = done ? 'Done' : 'Open';
+const D = {
+goal: { title: 'Goal', intro: 'Make the three plans comparable at a glance, so a visitor can pick one without scrolling. You asked for a pricing page where the three plans are easy to compare, with prices unchanged.', rows: [R('Plans sit side by side and share the same rows', 'Done'), R('The recommended plan is marked', 'Done'), R('The toggle works and remembers the choice', open), R('The page reads well at phone width', open)] },
+changes: { title: 'Changes', intro: done ? '10 files changed and tests pass. Pull request #221 is open. Review line by line in Claude Code.' : '6 files changed and tests pass. Review line by line in Claude Code.', rows: [R('Plan cards side by side', 'Done · 3 files'), R('Shared feature rows', 'Done · 2 files'), R('Monthly and annual toggle', done ? 'Done · 2 files' : (run || ans) ? 'Building now' : 'Waiting on you'), R('Phone layout', done ? 'Done · 2 files' : 'Not started'), R('Wrong price in the footer', 'Found and fixed · 1 file'), R('Old plan names in the FAQ', 'Found and parked')] },
+ctx: { title: 'Context', intro: 'Notes this session reads before each step.', note: true, rows: [R('Pricing notes', 'RankHive'), R('Brand colours', 'RankHive'), R('Plan limits table', 'This session only')] }
+};
+const d = D[s.dlg] || { title: '', intro: '', rows: [] };
+const pair = s.pair || 1;
+const tab = (n) => ({ on: pair === n, bg: pair === n ? '#FFFFFF' : 'transparent', shadow: pair === n ? '0 1px 2px rgba(0,0,0,.1)' : 'none', pick: set({ pair: n }) });
+const show = (k, extra) => set(Object.assign({ dlg: k, toast: '', hc: null }, extra || {}));
+const optsBy = {
+ask: [['Default to annual', 'Shows the lower number first.', 'Recommended'], ['Keep monthly', 'No change for returning visitors.', ''], ['Show me both first', 'It captures both versions for you to compare.', '']],
+done: [['Merge pull request #221', 'It merges into main.', 'Checks passed'], ['Ask for a change', 'Reopens the session with your note.', ''], ['Leave it open', 'Nothing is merged. Decide later.', '']]
+};
+const opts = (optsBy[ST] || []).map((o, i) => ({ title: o[0], hint: o[1], tag: o[2], hasTag: !!o[2], bd: i === 0 ? '#171717' : '#E5E5E5', pick: set({ answer: o[0], customErr: false }) }));
+const dot = (k) => ({ isDone: k === 'done', dotBg: k === 'done' ? '#171717' : k === 'wait' ? '#FEF3C7' : '#FFFFFF', dotBd: k === 'done' ? '#171717' : k === 'wait' ? '#D97706' : k === 'run' ? '#171717' : '#D4D4D4' });
+const toggleRow = done ? ['Monthly and annual toggle', '2 files', 'done'] : (run || ans) ? ['Monthly and annual toggle', 'Building now', 'run'] : ['Monthly and annual toggle', 'Waiting on you', 'wait'];
+const phoneRow = done ? ['Phone layout', '2 files', 'done'] : ['Phone layout', 'Not started', 'todo'];
+const log = [['Plan cards side by side', '3 files', 'done'], ['Shared feature rows', '2 files', 'done'], toggleRow, phoneRow].map((x) => Object.assign({ name: x[0], note: x[1], noteFg: x[2] === 'wait' ? '#92400E' : '#737373', fw: (x[2] === 'wait' || x[2] === 'run') ? 600 : 400 }, dot(x[2])));
+const hc = s.hc === undefined ? (HC0 || null) : s.hc;
+const start = (w, t) => set({ hc: null, toast: 'Started ' + w + ': ' + t });
+const hov = (x) => { const on = hc === x.id; return Object.assign({ name: x.name, note: x.note, origin: x.origin, l1: x.l1, t1: x.t1, l2: x.l2, t2: x.t2, startable: !!x.start, fixed: !x.start, open: on, rowBg: on ? '#F5F5F5' : 'transparent', enter: set({ hc: x.id }), here: start('here, after the current task', x.name), tree: start('in a new worktree', x.name), cloud: start('in the cloud', x.name) }, dot(x.k)); };
+const found = [
+{ id: 'price', k: 'done', name: 'Wrong price in the footer', note: 'Fixed', origin: 'Found and fixed while building the plan cards', l1: 'Found', t1: 'The footer said Pro costs $29. The plan card says $19.', l2: 'Did', t2: 'Changed the footer to $19. 1 file.' },
+{ id: 'faq', k: 'todo', start: true, name: 'Old plan names in the FAQ', note: 'Parked', origin: 'Found while building the plan cards. Not started.', l1: 'Goal', t1: 'Make the FAQ use the current plan names.', l2: 'Description', t2: 'Three answers still say Basic and Premium. It would update the wording and check the links to the pricing page.' }
+].map(hov);
+const sugg = [
+{ id: 'test', k: 'todo', start: true, name: 'Add a phone-width test for the pricing page', note: '', origin: 'Suggested by this session. Not started.', l1: 'Goal', t1: 'Catch layout breaks on small screens before release.', l2: 'Description', t2: 'It would add one browser test that loads the pricing page at phone width and checks that the three plans stack.' },
+{ id: 'clicks', k: 'todo', start: true, name: 'Compare upgrade clicks before and after release', note: '', origin: 'Suggested by this session. Not started.', l1: 'Goal', t1: 'Learn whether the new page gets more people to upgrade.', l2: 'Description', t2: 'It would chart upgrade clicks for the two weeks before and after release, from your analytics.' }
+].map(hov);
+const L = {
+ask: { label: ans ? 'Answered just now' : 'Needs your answer · asked 12 min ago', fg: ans ? '#737373' : '#92400E' },
+run: { label: 'Working now · nothing needed from you', fg: '#1E40AF' },
+done: { label: ans ? 'Decided just now' : 'Finished 4 min ago · needs your review', fg: ans ? '#737373' : '#065F46' }
+}[ST];
+const latest = [['Edited the toggle component', 'just now'], ['Ran the tests, all pass', '2 min ago'], ['Captured the before picture', '5 min ago']].map((e) => ({ text: e[0], when: e[1] }));
+return {
+modes: modes, d: d, opts: opts, log: log, found: found, sugg: sugg, latest: latest,
+t1: tab(1), t2: tab(2), t3: tab(3),
+isDlg: !!D[s.dlg], isBa: s.dlg === 'ba',
+openGoal: show('goal'), openChanges: show('changes'), openCtx: show('ctx'), openBa1: show('ba', { pair: 1 }), openBa2: show('ba', { pair: 2 }),
+close: set({ dlg: null }), leaveHc: set({ hc: null }),
+qLabel: L.label, qLabelFg: L.fg,
+unanswered: !ans, answered: ans,
+ansHead: (done ? 'You chose: ' : 'You answered: ') + (s.answer || ''),
+ansBody: done ? 'Noted. The session carries this out and reports back here.' : 'The session picks up from here. It builds the toggle, then captures the after picture.',
+custom: s.custom || '', customErr: !!s.customErr,
+onType: (e) => this.setState({ custom: e.target.value, customErr: false }),
+sendCustom: () => { const v = (s.custom || '').trim(); this.setState(v ? { answer: v, custom: '', customErr: false } : { customErr: true }); },
+undo: set({ answer: '' }),
+steer: s.steer || '', steerErr: !!s.steerErr,
+onSteer: (e) => this.setState({ steer: e.target.value, steerErr: false }),
+sendSteer: () => { const v = (s.steer || '').trim(); this.setState(v ? { steer: '', steerErr: false, toast: 'Sent. The session reads it before its next step.' } : { steerErr: true }); },
+stop: set({ dlg: null, hc: null, toast: 'Session stopped. Resume it from Claude Code.' }),
+addNote: set({ dlg: null, toast: 'Note added. The session reads it on its next step.' }),
+looksRight: set({ dlg: null, toast: 'Marked as checked.' }),
+askChange: set({ dlg: null, toast: 'Opening Claude Code so you can describe the change.' }),
+openCode: set({ dlg: null, hc: null, toast: 'Opening this session in Claude Code.' }),
+toast: s.toast || '', hasToast: !!s.toast
+};
+}
+}
+</script>
+</body>
+</html>

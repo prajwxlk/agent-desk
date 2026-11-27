@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sessions home</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&display=swap">
+<style>
+body{margin:0;background:#FFFFFF}
+a{color:#0A0A0A}a:hover{color:#404040}
+@media(max-width:860px){.app{height:auto!important;flex-direction:column!important;overflow:visible!important}.side{width:auto!important}.cols{display:flex!important;flex-direction:column}}
+</style>
+</helmet>
+<div class="app" style="position: relative; height: 100vh; min-height: 720px; display: flex; overflow: hidden; background: #FFFFFF; color: #0A0A0A; font-family: Geist, Inter, system-ui, sans-serif">
+
+<aside class="side" style="width: 232px; flex: none; box-sizing: border-box; background: #FAFAFA; border-right: 1px solid #E5E5E5; padding: 16px 12px; display: flex; flex-direction: column; gap: 20px">
+<div style="display: flex; align-items: center; gap: 8px; padding: 0 8px; font-size: 15px; font-weight: 600"><span aria-hidden="true" style="width: 22px; height: 22px; border-radius: 6px; background: #171717"></span>Agent desk</div>
+<nav aria-label="Main" style="display: flex; flex-direction: column; gap: 2px">
+<a href="Main.dc.html" aria-current="page" style="display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 8px; border-radius: 8px; background: #EDEDED; font-size: 14px; font-weight: 500; text-decoration: none; color: #0A0A0A"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="14" width="7" height="7" rx="1"></rect><rect x="3" y="14" width="7" height="7" rx="1"></rect></svg>Sessions</a>
+<button onClick="{{ openCtx }}" style="display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 8px; border-radius: 8px; border: 0; background: transparent; font: inherit; font-size: 14px; font-weight: 500; color: #0A0A0A; cursor: pointer; text-align: left"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"></path><path d="M14 2v4a2 2 0 0 0 2 2h4M10 9H8M16 13H8M16 17H8"></path></svg>Context</button>
+</nav>
+<div style="display: flex; flex-direction: column; gap: 2px">
+<div style="padding: 0 8px 4px; font-size: 12px; font-weight: 500; color: #525252">Projects</div>
+<sc-for list="{{ projects }}" as="p" hint-placeholder-count="4">
+<button onClick="{{ p.pick }}" aria-pressed="{{ p.on }}" style="display: flex; justify-content: space-between; align-items: center; height: 32px; padding: 0 8px; border-radius: 8px; border: 0; background: {{ p.bg }}; font: inherit; font-size: 14px; font-weight: {{ p.fw }}; color: #0A0A0A; cursor: pointer; text-align: left"><span>{{ p.name }}</span><span style="font-size: 12px; color: #525252">{{ p.n }}</span></button>
+</sc-for>
+</div>
+</aside>
+
+<div style="flex: 1; min-width: 0; display: flex; flex-direction: column">
+<header style="min-height: 64px; flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 0 24px">
+<h1 style="margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -0.01em">Sessions</h1>
+<div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center">
+<button onClick="{{ openCmd }}" style="height: 36px; width: 280px; max-width: 100%; padding: 0 10px; border-radius: 8px; border: 1px solid #E5E5E5; background: #FFFFFF; font: inherit; font-size: 14px; color: #737373; cursor: pointer; display: flex; align-items: center; gap: 8px; text-align: left"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><path d="m21 21-4.3-4.3"></path></svg><span style="flex: 1">Search or run a command</span><kbd style="font: inherit; font-size: 12px; padding: 1px 6px; border-radius: 4px; background: #F5F5F5; color: #525252">Ctrl K</kbd></button>
+<button onClick="{{ openNew }}" style="height: 36px; padding: 0 14px; border-radius: 8px; border: 1px solid #171717; background: #171717; font: inherit; font-size: 14px; font-weight: 500; color: #FAFAFA; cursor: pointer; display: inline-flex; align-items: center; gap: 6px"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M12 5v14"></path></svg>New session</button>
+</div>
+</header>
+
+<div class="cols" style="flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; padding: 0 24px 24px">
+
+<section aria-labelledby="h-needs" style="display: flex; flex-direction: column; gap: 10px; min-height: 0; overflow: auto; background: #FAFAFA; border: 1px solid #E5E5E5; border-radius: 14px; padding: 12px">
+<div style="display: flex; align-items: center; gap: 8px; padding: 2px 4px"><h2 id="h-needs" style="margin: 0; font-size: 14px; font-weight: 600">Needs you</h2><span style="font-size: 12px; font-weight: 500; padding: 1px 8px; border-radius: 6px; background: #FEF3C7; color: #92400E">{{ nNeeds }}</span></div>
+<sc-for list="{{ needs }}" as="it" hint-placeholder-count="3">
+<a href="Session.dc.html" onMouseEnter="{{ it.enter }}" onMouseLeave="{{ leave }}" onFocus="{{ it.enter }}" onBlur="{{ leave }}" style="display: flex; flex-direction: column; gap: 8px; padding: 14px; background: #FFFFFF; border: 1px solid #E5E5E5; border-radius: 12px; box-shadow: 0 1px 2px rgba(0,0,0,.05); text-decoration: none; color: #0A0A0A">
+<span style="display: flex; justify-content: space-between; gap: 8px; font-size: 12px; color: #737373"><span>{{ it.place }}</span><span>{{ it.age }}</span></span>
+<span style="font-size: 15px; font-weight: 600; line-height: 1.3">{{ it.title }}</span>
+<span style="font-size: 13px; line-height: 1.4; padding: 6px 8px; border-radius: 6px; background: #FEF3C7; color: #92400E">{{ it.ask }}</span>
+<span aria-hidden="true" style="display: block; height: 4px; border-radius: 2px; background: #EDEDED"><span style="display: block; width: {{ it.pct }}; height: 4px; border-radius: 2px; background: #171717"></span></span>
+<span style="font-size: 12px; color: #737373">{{ it.meta }}</span>
+<sc-if value="{{ it.open }}" hint-placeholder-val="{{ false }}">
+<span style="display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: 6px 10px; padding-top: 10px; border-top: 1px solid #E5E5E5; font-size: 13px; line-height: 1.45">
+<span style="color: #737373">Goal</span><span>{{ it.goal }}</span>
+<span style="color: #737373">Now</span><span>{{ it.now }}</span>
+<span style="color: #737373">Latest</span><span>{{ it.latest }}</span>
+<span style="color: #737373">Before/after</span><span>{{ it.proof }}</span>
+</span>
+</sc-if>
+</a>
+</sc-for>
+<sc-if value="{{ needsEmpty }}" hint-placeholder-val="{{ false }}"><p style="margin: 0; padding: 12px 4px; font-size: 13px; color: #525252">Nothing needs you in this project.</p></sc-if>
+</section>
+
+<section aria-labelledby="h-run" style="display: flex; flex-direction: column; gap: 10px; min-height: 0; overflow: auto; background: #FAFAFA; border: 1px solid #E5E5E5; border-radius: 14px; padding: 12px">
+<div style="display: flex; align-items: center; gap: 8px; padding: 2px 4px"><h2 id="h-run" style="margin: 0; font-size: 14px; font-weight: 600">Running</h2><span style="font-size: 12px; font-weight: 500; padding: 1px 8px; border-radius: 6px; background: #DBEAFE; color: #1E40AF">{{ nRunning }}</span></div>
+<sc-for list="{{ running }}" as="it" hint-placeholder-count="2">
+<a href="Session.dc.html" onMouseEnter="{{ it.enter }}" onMouseLeave="{{ leave }}" onFocus="{{ it.enter }}" onBlur="{{ leave }}" style="display: flex; flex-direction: column; gap: 8px; padding: 14px; background: #FFFFFF; border: 1px solid #E5E5E5; border-radius: 12px; box-shadow: 0 1px 2px rgba(0,0,0,.05); text-decoration: none; color: #0A0A0A">
+<span style="display: flex; justify-content: space-between; gap: 8px; font-size: 12px; color: #737373"><span>{{ it.place }}</span><span>{{ it.age }}</span></span>
+<span style="font-size: 15px; font-weight: 600; line-height: 1.3">{{ it.title }}</span>
+<span style="font-size: 13px; line-height: 1.4; color: #404040">{{ it.ask }}</span>
+<span aria-hidden="true" style="display: block; height: 4px; border-radius: 2px; background: #EDEDED"><span style="display: block; width: {{ it.pct }}; height: 4px; border-radius: 2px; background: #171717"></span></span>
+<span style="font-size: 12px; color: #737373">{{ it.meta }}</span>
+<sc-if value="{{ it.open }}" hint-placeholder-val="{{ false }}">
+<span style="display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: 6px 10px; padding-top: 10px; border-top: 1px solid #E5E5E5; font-size: 13px; line-height: 1.45">
+<span style="color: #737373">Goal</span><span>{{ it.goal }}</span>
+<span style="color: #737373">Now</span><span>{{ it.now }}</span>
+<span style="color: #737373">Latest</span><span>{{ it.latest }}</span>
+<span style="color: #737373">Before/after</span><span>{{ it.proof }}</span>
+</span>
+</sc-if>
+</a>
+</sc-for>
+<sc-if value="{{ runningEmpty }}" hint-placeholder-val="{{ false }}"><p style="margin: 0; padding: 12px 4px; font-size: 13px; color: #525252">Nothing is running in this project.</p></sc-if>
+</section>
+
+<section aria-labelledby="h-rev" style="display: flex; flex-direction: column; gap: 10px; min-height: 0; overflow: auto; background: #FAFAFA; border: 1px solid #E5E5E5; border-radius: 14px; padding: 12px">
+<div style="display: flex; align-items: center; gap: 8px; padding: 2px 4px"><h2 id="h-rev" style="margin: 0; font-size: 14px; font-weight: 600">Ready to review</h2><span style="font-size: 12px; font-weight: 500; padding: 1px 8px; border-radius: 6px; background: #D1FAE5; color: #065F46">{{ nReview }}</span></div>
+<sc-for list="{{ review }}" as="it" hint-placeholder-count="1">
+<a href="Session.dc.html" onMouseEnter="{{ it.enter }}" onMouseLeave="{{ leave }}" onFocus="{{ it.enter }}" onBlur="{{ leave }}" style="display: flex; flex-direction: column; gap: 8px; padding: 14px; background: #FFFFFF; border: 1px solid #E5E5E5; border-radius: 12px; box-shadow: 0 1px 2px rgba(0,0,0,.05); text-decoration: none; color: #0A0A0A">
+<span style="display: flex; justify-content: space-between; gap: 8px; font-size: 12px; color: #737373"><span>{{ it.place }}</span><span>{{ it.age }}</span></span>
+<span style="font-size: 15px; font-weight: 600; line-height: 1.3">{{ it.title }}</span>
+<span style="font-size: 13px; line-height: 1.4; padding: 6px 8px; border-radius: 6px; background: #D1FAE5; color: #065F46">{{ it.ask }}</span>
+<span aria-hidden="true" style="display: block; height: 4px; border-radius: 2px; background: #EDEDED"><span style="display: block; width: {{ it.pct }}; height: 4px; border-radius: 2px; background: #171717"></span></span>
+<span style="font-size: 12px; color: #737373">{{ it.meta }}</span>
+<sc-if value="{{ it.open }}" hint-placeholder-val="{{ false }}">
+<span style="display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: 6px 10px; padding-top: 10px; border-top: 1px solid #E5E5E5; font-size: 13px; line-height: 1.45">
+<span style="color: #737373">Goal</span><span>{{ it.goal }}</span>
+<span style="color: #737373">Now</span><span>{{ it.now }}</span>
+<span style="color: #737373">Latest</span><span>{{ it.latest }}</span>
+<span style="color: #737373">Before/after</span><span>{{ it.proof }}</span>
+</span>
+</sc-if>
+</a>
+</sc-for>
+<sc-if value="{{ reviewEmpty }}" hint-placeholder-val="{{ false }}"><p style="margin: 0; padding: 12px 4px; font-size: 13px; color: #525252">Nothing to review in this project.</p></sc-if>
+<p style="margin: auto 0 0; padding: 8px 4px 0; font-size: 12px; color: #525252">Sample sessions. Hover a card to read more. Click to open it.</p>
+</section>
+
+</div>
+</div>
+
+<sc-if value="{{ isCmd }}" hint-placeholder-val="{{ false }}">
+<div style="position: absolute; inset: 0; background: rgba(10,10,10,.5); display: flex; align-items: flex-start; justify-content: center; padding: 120px 24px 24px">
+<div role="dialog" aria-modal="true" aria-label="Command menu" style="width: 560px; max-width: 100%; background: #FFFFFF; border: 1px solid #E5E5E5; border-radius: 14px; box-shadow: 0 10px 30px rgba(0,0,0,.15); overflow: hidden">
+<div style="display: flex; align-items: center; gap: 8px; padding: 10px 12px 10px 16px; border-bottom: 1px solid #E5E5E5"><input type="text" aria-label="Search" placeholder="Type a command or search" style="flex: 1; min-width: 0; height: 36px; border: 0; font: inherit; font-size: 15px; color: #0A0A0A"><button onClick="{{ close }}" style="height: 32px; padding: 0 10px; border-radius: 8px; border: 1px solid #E5E5E5; background: #FFFFFF; font: inherit; font-size: 13px; color: #0A0A0A; cursor: pointer">Close</button></div>
+<div style="padding: 8px; display: flex; flex-direction: column; gap: 2px">
+<div style="padding: 6px 8px; font-size: 12px; font-weight: 500; color: #737373">Actions</div>
+<button onClick="{{ openNew }}" style="height: 36px; padding: 0 8px; border-radius: 8px; border: 0; background: #F5F5F5; font: inherit; font-size: 14px; color: #0A0A0A; cursor: pointer; text-align: left">New session</button>
+<button onClick="{{ openCtx }}" style="height: 36px; padding: 0 8px; border-radius: 8px; border: 0; background: transparent; font: inherit; font-size: 14px; color: #0A0A0A; cursor: pointer; text-align: left">Add a note to context</button>
+<div style="padding: 10px 8px 6px; font-size: 12px; font-weight: 500; color: #737373">Needs you</div>
+<a href="Session.dc.html" style="display: flex; align-items: center; height: 36px; padding: 0 8px; border-radius: 8px; font-size: 14px; text-decoration: none; color: #0A0A0A">Rebuild the pricing page</a>
+<a href="Session.dc.html" style="display: flex; align-items: center; height: 36px; padding: 0 8px; border-radius: 8px; font-size: 14px; text-decoration: none; color: #0A0A0A">Switch the summariser to a cheaper model</a>
+</div>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{ isNew }}" hint-placeholder-val="{{ false }}">
+<div style="position: absolute; inset: 0; background: rgba(10,10,10,.5); display: flex; align-items: center; justify-content: center; padding: 24px">
+<div role="dialog" aria-modal="true" aria-labelledby="t-new" style="width: 540px; max-width: 100%; box-sizing: border-box; background: #FFFFFF; border: 1px solid #E5E5E5; border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 16px; box-shadow: 0 10px 30px rgba(0,0,0,.15)">
+<div><h2 id="t-new" style="margin: 0; font-size: 18px; font-weight: 600">New session</h2><p style="margin: 4px 0 0; font-size: 14px; color: #737373">Describe the task and choose where it runs.</p></div>
+<div style="display: flex; flex-direction: column; gap: 6px"><label for="task" style="font-size: 14px; font-weight: 500">Task</label><textarea id="task" rows="3" placeholder="What should it do?" style="padding: 8px 12px; border: 1px solid #D4D4D4; border-radius: 8px; font: inherit; font-size: 14px; resize: none"></textarea></div>
+<div style="display: flex; flex-direction: column; gap: 6px"><label for="proj" style="font-size: 14px; font-weight: 500">Project</label><select id="proj" style="height: 36px; padding: 0 8px; border: 1px solid #D4D4D4; border-radius: 8px; background: #FFFFFF; font: inherit; font-size: 14px"><option>RankHive</option><option>native-benchmark</option><option>Portfolio site</option></select></div>
+<div style="display: flex; flex-direction: column; gap: 6px"><div style="font-size: 14px; font-weight: 500">Run in</div>
+<div role="group" aria-label="Run in" style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px">
+<sc-for list="{{ modes }}" as="m" hint-placeholder-count="3">
+<button onClick="{{ m.pick }}" aria-pressed="{{ m.on }}" style="padding: 10px 12px; border-radius: 8px; border: 1px solid {{ m.bd }}; background: {{ m.bg }}; font: inherit; color: {{ m.fg }}; cursor: pointer; text-align: left"><span style="display: block; font-size: 14px; font-weight: 500">{{ m.label }}</span><span style="display: block; margin-top: 2px; font-size: 12px; line-height: 1.35; color: {{ m.sub }}">{{ m.hint }}</span></button>
+</sc-for>
+</div></div>
+<div style="display: flex; justify-content: flex-end; gap: 8px"><button onClick="{{ close }}" style="height: 36px; padding: 0 14px; border-radius: 8px; border: 1px solid #E5E5E5; background: #FFFFFF; font: inherit; font-size: 14px; font-weight: 500; color: #0A0A0A; cursor: pointer">Cancel</button><button onClick="{{ start }}" style="height: 36px; padding: 0 14px; border-radius: 8px; border: 1px solid #171717; background: #171717; font: inherit; font-size: 14px; font-weight: 500; color: #FAFAFA; cursor: pointer">Start session</button></div>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{ isCtx }}" hint-placeholder-val="{{ false }}">
+<div style="position: absolute; inset: 0; background: rgba(10,10,10,.5); display: flex; justify-content: flex-end">
+<div role="dialog" aria-modal="true" aria-labelledby="t-ctx" style="width: 420px; max-width: 100%; height: 100%; box-sizing: border-box; background: #FFFFFF; border-left: 1px solid #E5E5E5; padding: 24px; display: flex; flex-direction: column; gap: 16px">
+<div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 12px"><div><h2 id="t-ctx" style="margin: 0; font-size: 18px; font-weight: 600">Context</h2><p style="margin: 4px 0 0; font-size: 14px; color: #737373">Notes every agent reads before it starts.</p></div><button onClick="{{ close }}" style="height: 32px; padding: 0 10px; border-radius: 8px; border: 1px solid #E5E5E5; background: #FFFFFF; font: inherit; font-size: 13px; color: #0A0A0A; cursor: pointer">Close</button></div>
+<ul style="margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; font-size: 14px">
+<li style="display: flex; justify-content: space-between; gap: 8px; padding: 10px 12px; border: 1px solid #E5E5E5; border-radius: 10px"><span>How I like answers structured</span><span style="font-size: 12px; color: #737373">All projects</span></li>
+<li style="display: flex; justify-content: space-between; gap: 8px; padding: 10px 12px; border: 1px solid #E5E5E5; border-radius: 10px"><span>Pricing notes</span><span style="font-size: 12px; color: #737373">RankHive</span></li>
+<li style="display: flex; justify-content: space-between; gap: 8px; padding: 10px 12px; border: 1px solid #E5E5E5; border-radius: 10px"><span>Brand colours</span><span style="font-size: 12px; color: #737373">RankHive</span></li>
+<li style="display: flex; justify-content: space-between; gap: 8px; padding: 10px 12px; border: 1px solid #E5E5E5; border-radius: 10px"><span>Benchmark method</span><span style="font-size: 12px; color: #737373">native-benchmark</span></li>
+</ul>
+<div style="margin-top: auto; display: flex; flex-direction: column; gap: 8px"><label for="note" style="font-size: 14px; font-weight: 500">Add a note</label><textarea id="note" rows="4" placeholder="Paste a note, link or decision" style="padding: 8px 12px; border: 1px solid #D4D4D4; border-radius: 8px; font: inherit; font-size: 14px; resize: none"></textarea><button onClick="{{ addNote }}" style="height: 36px; padding: 0 14px; border-radius: 8px; border: 1px solid #171717; background: #171717; font: inherit; font-size: 14px; font-weight: 500; color: #FAFAFA; cursor: pointer">Add note</button></div>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{ hasToast }}" hint-placeholder-val="{{ false }}">
+<div role="status" style="position: absolute; right: 24px; bottom: 24px; padding: 12px 16px; border-radius: 10px; background: #171717; color: #FAFAFA; font-size: 14px; box-shadow: 0 10px 30px rgba(0,0,0,.2)">{{ toast }}</div>
+</sc-if>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+renderVals() {
+const s = this.state || {};
+const set = (o) => () => this.setState(o);
+const proj = s.proj || 'all';
+const hov = s.hov || null;
+const data = [
+['c1', 'needs', 'RankHive', 'Worktree', '12 min ago', 'Rebuild the pricing page', 'Question: Show annual prices by default?', '50%', '3 of 6 tasks · 2 found', 'Make the three plans comparable at a glance, so a visitor can pick one without scrolling.', 'Waiting on your answer before building the monthly and annual toggle.', 'Fixed a wrong price in the footer.', '1 of 2 captured. The toggle comes after your answer.'],
+['c2', 'needs', 'RankHive', 'Cloud', '3 h ago', 'Switch the summariser to a cheaper model', 'Question: Switch now, or run a bigger eval first?', '67%', '2 of 3 tasks · eval chart ready', 'Cut summarising cost without losing accuracy.', 'The eval on 80 questions is finished. Waiting on your call.', 'Added a chart comparing both models.', 'Eval chart instead. No screens changed.'],
+['c3', 'needs', 'native-benchmark', 'Local', '4 min ago', 'Re-run the benchmark with 3 runs per question', 'Permission: wants to run a shell command. Approve it in Claude Code.', '50%', '2 of 4 tasks', 'Check whether the two-step gap is real or noise from one run per question.', 'Paused at a permission prompt before model 3 of 5.', 'Finished the runs for the first two models.', 'Results table so far. The chart comes when all runs finish.'],
+['c4', 'running', 'RankHive', 'Worktree', '6 min ago', 'Fix the signup email on mobile', 'Now: checking the layout at phone width', '80%', '4 of 5 tasks · 1 found', 'Make the welcome email readable on small screens.', 'Checking the layout at phone width in the browser.', 'Fixed a broken unsubscribe link it found on the way.', '1 of 1 captured.'],
+['c5', 'running', 'Portfolio site', 'Cloud', '20 min ago', 'Add a case study page', 'Now: drafting the page layout', '33%', '1 of 3 tasks', 'Write up the benchmark project as a case study.', 'Drafting the page layout from your notes.', 'Created the page and its route.', 'Nothing captured yet.'],
+['c6', 'review', 'RankHive', 'Worktree', '1 h ago', 'Speed up keyword import', 'PR #214 · checks passed', '100%', '4 of 4 tasks · tests pass', 'Import large keyword files without the page freezing.', 'Finished. Waiting for your review.', 'Opened pull request #214.', '2 of 2 captured.']
+];
+const all = data.map((d) => ({ id: d[0], col: d[1], project: d[2], place: d[2] + ' · ' + d[3], age: d[4], title: d[5], ask: d[6], pct: d[7], meta: d[8], goal: d[9], now: d[10], latest: d[11], proof: d[12], open: hov === d[0], enter: set({ hov: d[0] }) }));
+const shown = all.filter((x) => proj === 'all' || x.project === proj);
+const col = (c) => shown.filter((x) => x.col === c);
+const needs = col('needs'), running = col('running'), review = col('review');
+const count = (p) => all.filter((x) => p === 'all' || x.project === p).length;
+const projects = [['all', 'All projects'], ['RankHive', 'RankHive'], ['native-benchmark', 'native-benchmark'], ['Portfolio site', 'Portfolio site']].map((p) => ({ name: p[1], n: count(p[0]), on: proj === p[0], bg: proj === p[0] ? '#EDEDED' : 'transparent', fw: proj === p[0] ? 500 : 400, pick: set({ proj: p[0] }) }));
+const mode = s.mode || 'tree';
+const modes = [['here', 'Here', 'Your current folder'], ['tree', 'New worktree', 'An isolated copy of the repo'], ['cloud', 'Cloud', 'Keeps running when this computer is off']].map((m) => ({ label: m[1], hint: m[2], on: mode === m[0], bg: mode === m[0] ? '#171717' : '#FFFFFF', bd: mode === m[0] ? '#171717' : '#E5E5E5', fg: mode === m[0] ? '#FAFAFA' : '#0A0A0A', sub: mode === m[0] ? '#D4D4D4' : '#737373', pick: set({ mode: m[0] }) }));
+const where = { here: 'here, in your current folder', tree: 'in a new worktree', cloud: 'in the cloud' }[mode];
+return {
+needs, running, review, projects, modes,
+nNeeds: needs.length, nRunning: running.length, nReview: review.length,
+needsEmpty: needs.length === 0, runningEmpty: running.length === 0, reviewEmpty: review.length === 0,
+leave: set({ hov: null }),
+openCmd: set({ ov: 'cmd', toast: '' }), openNew: set({ ov: 'new', toast: '' }), openCtx: set({ ov: 'ctx', toast: '' }), close: set({ ov: null }),
+isCmd: s.ov === 'cmd', isNew: s.ov === 'new', isCtx: s.ov === 'ctx',
+start: set({ ov: null, toast: 'Session started ' + where + '.' }),
+addNote: set({ ov: null, toast: 'Note added. Agents read it on their next step.' }),
+toast: s.toast || '', hasToast: !!s.toast
+};
+}
+}
+</script>
+</body>
+</html>

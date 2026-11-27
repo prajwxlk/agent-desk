@@ -1,0 +1,7 @@
+{
+  "repo": "https://github.com/withnative/native.git",
+  "commit": "c4edccfba9c93deebf417b20e0db4a409cb1a828",
+  "rustToolchain": "1.98.0",
+  "binary": "mcp-stdio",
+  "surface": "executor"
+}

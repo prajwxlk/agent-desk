@@ -1,0 +1,24 @@
+# Agent desk: notes for sessions that work on the desk itself
+
+Read `PLAN.md` first. It is the spec. `README.md` says how to run things.
+
+## Layout
+
+- `desk/server` is the only process that talks to the Native engine and to the `claude` CLI. Node + TypeScript, run with `tsx`, no build step.
+- `desk/web` is the Next.js UI. It only talks to the desk server, through the `/api` rewrite. No file or CLI access from the web app.
+- `desk/agent` holds what every desk-started session is launched with: `rules.md` (appended to the system prompt) and `settings.json` (hooks and permissions).
+- `desk/scripts` holds the `npm run desk*` scripts. Node only, no bash, so they run on macOS, Linux and Windows.
+- `vendor/native` is a clone of the engine at the commit in `desk/engine.json`. Never edit it. It is AGPL-3.0-only and runs unmodified as a separate process.
+- `data/` holds the database, screenshots and backups. Never commit it.
+
+## Rules that keep the desk safe
+
+- Only the desk server starts the engine. Never register `mcp-stdio` in a Claude Code config for `data/native.db`: the engine allows one writer per database file.
+- Only `desk/server/src/native/repo.ts` knows Native type and kind names. Everything else uses its typed functions.
+- Only `desk/server/src/claude.ts` runs the `claude` CLI.
+- Live, short-lived state (session state, the activity line) comes from Claude Code and is never stored. Anything that must outlive a session goes into Native.
+
+## Checks
+
+- `npm test` runs the server tests against a fake engine and a fake `claude`.
+- `npm run typecheck` type-checks both packages.

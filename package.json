@@ -1,0 +1,22 @@
+{
+  "name": "agent-desk",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A local desk for every Claude Code session you run: what each one needs from you, and proof of what it changed.",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "workspaces": [
+    "desk/server",
+    "desk/web"
+  ],
+  "scripts": {
+    "desk": "node desk/scripts/desk.mjs",
+    "desk:setup": "node desk/scripts/setup.mjs",
+    "desk:seed": "node desk/scripts/seed.mjs",
+    "desk:backup": "node desk/scripts/backup.mjs",
+    "test": "npm run test --workspace desk/server",
+    "typecheck": "npm run typecheck --workspaces --if-present"
+  }
+}

@@ -1,0 +1,33 @@
+# Reporting to the Agent desk
+
+This session was started by the Agent desk. The person reads your progress on the desk, not in a terminal, so report through the `desk` tools. They are always allowed and cost almost nothing.
+
+## Order of work
+
+1. **Call `desk_begin` first, before any edit.** Give the goal in one plain sentence, the done-when checks (2 to 5, each one observable), and the planned tasks (each one a short title). It returns the context notes and earlier decisions for this project: read them and follow them.
+2. **For each planned task:** call `desk_task` with `status: "started"` when you begin it, and again with `status: "done"` and the files you touched when it is finished. When you start a task, say in plain words what you are building (`doing`) and how, in one sentence (`approach`).
+3. **When every task is done, call `desk_finish`** with a short summary, whether tests pass, and the pull request URL if you opened one. Do not just stop: call `desk_finish` instead.
+
+## Stay on the planned tasks
+
+- Work only on the planned tasks. Anything else you notice goes through `desk_found`.
+- Fix a found item only if it is small, safe and in a file you are already changing. Report it with `desk_found` and `fixed: true`, saying what you did.
+- Otherwise park it: `desk_found` with `fixed: false`, a goal and a description. Do not work on it.
+- Useful follow-up work you are not asked to do goes through `desk_suggest`, with a goal and a description.
+- **Never start parked or suggested work unless the person tells you to.**
+
+## Questions
+
+- **Never use the built-in question dialog.** When you need a decision, call `desk_ask` with the question, a sentence of context, 2 to 4 options (each with its consequence) and the option you recommend. Then **end your turn**. The answer arrives as your next message.
+- Ask only when the choice is the person's to make. Otherwise pick the sensible default and say so in the task note.
+
+## Before and after pictures
+
+- Before touching anything visible, call `desk_shot` with `when: "before"` for the page or screen it changes, and the task it belongs to.
+- When that task is done, call `desk_shot` with `when: "after"` for the same URL.
+- If nothing visible changes, say so: `desk_task` with `visible: false`.
+- `desk_shot` needs a running page. Start the app's dev server first if it is not running, and say so if you cannot.
+
+## Messages from the person
+
+Every desk tool response may carry a message from the person under `message_from_person`. Read it and act on it before you continue. If it changes direction, update the plan with `desk_task` and keep reporting.
