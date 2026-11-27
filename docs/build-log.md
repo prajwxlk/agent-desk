@@ -61,7 +61,7 @@ From the official docs (hooks, agent view, CLI, permissions, MCP), fetched 2026-
 - Permission rules: `mcp__desk__*` (or `mcp__desk`) allows every desk tool; the question dialog tool is `AskUserQuestion`.
 - MCP over HTTP: `{"mcpServers":{"desk":{"type":"http","url":…}}}`. Network MCP servers have a 5-minute *idle* window (`CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT`), so `desk_ask` still must not wait for the answer.
 - `--resume <id> --bg` either continues the session under the same id or starts a copy and prints a `note:` line. The desk resumes only when the CLI reports the session not working.
-- **Workspace trust.** `claude --bg` in a folder Claude Code has not trusted exits with "Workspace not trusted. Run `claude` in <folder> once and accept the trust prompt". Trust is per folder and is not inherited from a parent. The desk detects this and shows you the one-time command; it does not edit Claude Code's own config.
+- **Workspace trust.** `claude --bg` in a folder Claude Code has not trusted exits with "Workspace not trusted. Run `claude` in <folder> once and accept the trust prompt". Trust is stored per folder (`projects[path].hasTrustDialogAccepted` in `~/.claude.json`); here, a new folder under a trusted one was not trusted, but that parent's trust was session-only, so whether a trusted parent covers its subfolders on your machine is untested. The desk detects this and shows you the one-time command; it does not edit Claude Code's own config.
 
 ## M1 Desk server and seed data
 
@@ -97,3 +97,57 @@ From the official docs (hooks, agent view, CLI, permissions, MCP), fetched 2026-
 - Screens are in `design/screens/` for comparing with the boards. Board sources are in `design/source/`.
 
 **For you to check.** I compared the screens with the board sources, not with rendered board images: rendering the boards needs the design canvas's runtime, and running that downloaded script was blocked here. Please export the boards as images into `design/` as the plan says, and compare them with `design/screens/`.
+
+## M3 Real sessions
+
+**Built.** `claude.ts` (the only module that runs the CLI: `--bg`, `--resume <id> --bg`, `stop`, `logs`, `agents --json --all`, `--cloud`), `mcp.ts` (the seven desk tools over streamable HTTP, stateless, one address per session), `hooks.ts`, `watcher.ts` (polls `claude agents --json --all` every 2 s), `actions.ts`, `desk/agent/rules.md`, `desk/agent/settings.json`.
+
+How a session is wired. The desk chooses the Claude session id up front and passes `--session-id`, so hooks and the record agree from the first event. Each session gets a token derived from a local secret (`data/desk-secret`); its hook URLs are `/hooks/<token>` and its MCP address `/mcp/<token>`. That is how "hooks and desk tools accept calls only for sessions the desk server started" is enforced, and it keeps working if `--resume` continues the session under a new id. The desk writes `data/sessions/<id>/settings.json` from `desk/agent/settings.json` with that address filled in (and `worktree.bgIsolation: "none"` for *Here*), and launches with `--settings <that file> --mcp-config <inline JSON> --append-system-prompt-file desk/agent/rules.md --permission-mode <desk.config.json>`.
+
+Messages to a working session are kept in Native until delivered, then delivered at the first chance: in the next desk tool response, as `additionalContext` on the next `PostToolUse` hook (now confirmed in the docs), by blocking the next Stop with the message as the reason, or with `claude --resume <id> --bg` once the CLI says the session is not working.
+
+**Checks.**
+
+| Check | Result |
+| --- | --- |
+| Start a session from the UI; Running with a live activity line; a question under Needs you; continues after the answer; Ready to review; no terminal | **Passes with the fake `claude`**, through the UI only (`desk/server/scripts/ui-demo.mjs`; screenshots `design/screens/m3-*.png`) and in `npm test`. |
+| The same with real Claude Code in the background | **Not run.** `claude --bg` here exits with "Workspace not trusted", and granting trust (editing `~/.claude.json`) was refused as a safety measure. Needs your machine. |
+| Real Claude Code reports through the desk wiring | **Passes.** `real-claude-smoke.ts`: Haiku in print mode with exactly the desk's `--settings`, `--mcp-config` and `--append-system-prompt-file`. It called `desk_begin`, 4 × `desk_task`, `desk_finish` with no permission prompt; `PostToolUse` arrived for Bash, Read, Edit, Write and the desk tools; Stop and SessionEnd arrived; the card ended in Ready to review with goal, checks met, two changes with files and a summary. 15 s, $0.015. |
+
+**The three behaviours PLAN.md marked unconfirmed.**
+
+1. `--settings`, `--mcp-config`, `--append-system-prompt-file` with `--bg`: the docs say agent view passes every configuration flag through to dispatched sessions, and the CLI reference lists `--mcp-config` among flags that carry over. The flags themselves work (smoke test). **Untested with `--bg`.** If they do not apply, the fallback is to write the hooks into the project's `.claude/settings.local.json`.
+2. `--resume <id> --bg` on a session that is still working: the docs say it continues under the same id or starts a copy and prints a `note:` line. The desk never resumes a working session (it queues instead), and follows a copy's new id from the `note:` line or the next `SessionStart` hook. **Untested.**
+3. A hook handing a message to a working session: **confirmed in the docs** (`additionalContext` on `PostToolUse`), and used.
+
+## M4 Before and after
+
+**Built.** `desk_shot` captures with Playwright (1280 by 800, or 390 wide for phone layouts) into `data/shots/<sha256>.png`, recorded as a `Document/before-after` pair under its change. The stop gate blocks once when a visible task is done without an after picture, or when the session stops without `desk_finish` or a question. A task reported with `visible: false` is exempt.
+
+**Checks (in `npm test`).** A session that changes a page ends with a captured pair whose before and after differ; the image is served as PNG. A session that marks a visible task done with no after picture is sent back exactly once, takes the picture, and finishes. A session that stops without reporting is sent back exactly once.
+
+## M5 Start from items, permissions, context
+
+**Built.** *Start here* queues the item for the same session as its next task; *Start in new worktree* starts a new session linked to the item (`derived_from`); *Start in cloud* launches a cloud session. Permission requests: the `PermissionRequest` hook waits (up to 590 s) for Allow or Deny under Needs you, then falls back to Claude Code's own prompt. Context notes: for everyone, one project, or one session; `desk_begin` returns them with the project's earlier decisions.
+
+**Checks (in `npm test`).** A parked item starts a linked session in a new worktree and cannot be started twice. A shell command is allowed from the desk and the session carries on. A note added on the desk (everyone and project) is returned by the next `desk_begin`.
+
+## M6 Hardening
+
+**Built.** Recovery after a restart (state comes back from Native and `claude agents --json`; a session that never started is marked so, with Try again), `npm run desk:backup` (verified `export_snapshot` plus screenshots), the README, unit tests and end-to-end tests against the fake `claude`.
+
+**Checks.** `npm test`: 19 tests pass, three runs in a row. Killing the desk server mid-session and restarting shows the same sessions in the same columns. `npm run desk:backup` wrote and verified a 7 MB snapshot. `npm run desk` starts everything and Ctrl+C stops all three and removes the lock. `npm run desk:setup` runs clean.
+
+**Bugs the tests caught.** The desk graph cache could keep a load that began before a write, so the stop gate read a stale question list and sent a session back right after it asked something. Answering resolved the question before queueing the answer for the session, which left a window where the stop gate saw neither. Both fixed.
+
+## Decisions I made for you (change them in `desk/desk.config.json` or tell me)
+
+| PLAN.md question | What I did |
+| --- | --- |
+| Folder location and product name | `agent-desk/`, "Agent desk", unchanged. Nothing in the code depends on either. |
+| npm or pnpm | npm (workspaces), since the plan's commands are `npm run desk*`. |
+| First real project | None chosen. Tests and demos used throwaway folders. |
+| Permission mode | `acceptEdits`: edits run, shell commands ask and show under Needs you. |
+| Does "Merge the pull request" merge? | No, by default it opens the PR page (`merge: "open"`); `merge: "gh"` runs `gh pr merge`. |
+| Done-when checks | A Markdown task list in the goal's body. |
+| Open question as Message or Annotation | `Annotation/comment` (see the mapping doc). |
