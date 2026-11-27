@@ -34,7 +34,7 @@ export class DeskTools {
 
   /** Every response carries unread messages from the person. */
   private async withMessages(s: SessionRow, reply: Reply): Promise<Reply> {
-    const msgs = await this.repo.listMessages(s.id);
+    const msgs = await this.repo.claimPending(s.id);
     if (msgs.length) {
       await this.repo.markDelivered(msgs.map((m) => m.id), "delivered in a desk tool response");
       reply.message_from_person = msgs.map((m) => m.text).join("\n\n");
@@ -179,6 +179,12 @@ export class DeskTools {
       question_id: q.id,
       instruction: "Question recorded on the desk. End your turn now: do not start other work and do not ask anything else. The person's answer arrives as your next message.",
     });
+    // The person can answer while this call is still being written: then the
+    // answer is already in message_from_person, and ending the turn would waste it.
+    if (reply.message_from_person) {
+      reply.instruction = "The person has already answered (see message_from_person). Do not end your turn: carry on with that answer now.";
+      delete reply.note;
+    }
     return reply;
   }
 

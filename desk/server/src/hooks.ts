@@ -95,6 +95,12 @@ export function describeTool(tool: string, input: any, cwd?: string): ActivityDT
 const STOP_REASON_UNREPORTED =
   "You stopped without reporting to the Agent desk. If every planned task is done, call desk_finish with a short summary and whether tests pass. If you need a decision from the person, call desk_ask and then end your turn. Then stop.";
 
+interface HookCtx {
+  /** Message ids this request is handing over. */
+  claimed: string[];
+  deadline: number;
+}
+
 export function hooksRouter(deps: {
   repo: DeskRepo;
   live: LiveStore;
@@ -113,29 +119,48 @@ export function hooksRouter(deps: {
     const deskId = verifyToken(String(req.params.token));
     if (!deskId) return res.status(403).json({});
     const body = (req.body ?? {}) as HookBody;
+    // Claude Code gives up on a hook after its timeout (desk/agent/settings.json):
+    // never hand over a message after that, or it is lost.
+    const budget = body.hook_event_name === "Stop" ? 8_000 : body.hook_event_name === "PostToolUse" ? 3_500 : 0;
+    const ctx: HookCtx = { claimed: [], deadline: Date.now() + budget };
     try {
       const s = await repo.getSession(deskId);
       if (!s) return res.status(404).json({});
-      const out = await handle(s, body);
+      const out = await handle(s, body, ctx);
+      if (ctx.claimed.length) {
+        const ids = ctx.claimed;
+        // Delivered only once the answer is actually sent.
+        res.on("finish", () => void repo.markDelivered(ids, "delivered through a hook").catch((e) => deps.log?.(`marking delivered failed: ${e.message}`)));
+        res.on("close", () => {
+          if (!res.writableFinished) repo.releaseClaims(ids);
+        });
+      }
       res.json(out ?? {});
     } catch (e: any) {
+      repo.releaseClaims(ctx.claimed);
       deps.log?.(`hook ${body.hook_event_name} failed: ${e.message}`);
-      res.json({});
+      if (!res.headersSent) res.json({});
     }
   });
 
-  async function pendingText(s: SessionRow): Promise<string | null> {
-    const msgs = await repo.listMessages(s.id);
+  async function pendingText(s: SessionRow, ctx: HookCtx): Promise<string | null> {
+    if (Date.now() > ctx.deadline) return null;
+    const msgs = await repo.claimPending(s.id);
     if (!msgs.length) return null;
-    await repo.markDelivered(msgs.map((m) => m.id), "delivered through a hook");
+    if (Date.now() > ctx.deadline) {
+      repo.releaseClaims(msgs.map((m) => m.id));
+      return null;
+    }
+    ctx.claimed.push(...msgs.map((m) => m.id));
     return msgs.map((m) => `Message from the person, sent from the Agent desk:\n${m.text}`).join("\n\n");
   }
 
-  async function handle(s: SessionRow, b: HookBody): Promise<object | void> {
+  async function handle(s: SessionRow, b: HookBody, ctx: HookCtx): Promise<object | void> {
     const now = new Date().toISOString();
     switch (b.hook_event_name) {
       case "SessionStart": {
         live.update(s.id, (l) => {
+          l.gateBlocks = 0;
           l.ended = false;
           l.stoppedIdle = false;
           l.launchError = undefined;
@@ -153,7 +178,6 @@ export function hooksRouter(deps: {
         const a = describeTool(b.tool_name ?? "tool", b.tool_input, b.cwd ?? s.cwd);
         live.addActivity(s.id, a);
         live.update(s.id, (l) => {
-          l.gateBlocks = 0;
           l.stoppedIdle = false;
           if (l.cli?.state !== "working") l.stateAt = now;
           l.cli = { ...(l.cli ?? {}), state: "working", status: "busy", seenAt: Date.now() };
@@ -164,7 +188,7 @@ export function hooksRouter(deps: {
         });
         // Desk tools deliver messages in their own response.
         if ((b.tool_name ?? "").startsWith("mcp__desk__")) return;
-        const text = await pendingText(s);
+        const text = await pendingText(s, ctx);
         if (text) return { hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: text } };
         return;
       }
@@ -185,19 +209,30 @@ export function hooksRouter(deps: {
 
       case "Stop": {
         const l = live.get(s.id);
+        // A Stop that is not a continuation from our own block starts a new count:
+        // the gate blocks at most once per stop.
+        if (!b.stop_hook_active) l.gateBlocks = 0;
+        // Read the question before the messages: answering writes the message
+        // first and resolves the question second, so in this order an answer
+        // landing in between is always seen as one or the other.
+        const openQ = (await repo.listQuestions(s.id)).some((q) => q.open);
         // Messages that arrived while it worked: continue the turn with them.
-        const text = await pendingText(s);
+        const text = await pendingText(s, ctx);
         if (text) {
           l.gateBlocks++;
           return { decision: "block", reason: text };
         }
         const already = b.stop_hook_active && l.gateBlocks > 0;
         const fresh = await repo.getSession(s.id);
-        const openQ = (await repo.listQuestions(s.id)).some((q) => q.open);
         let reason: string | null = null;
         if (!already && !openQ) {
           if (!fresh?.finishedAt) reason = STOP_REASON_UNREPORTED;
           else if (deps.missingAfterShot) reason = await deps.missingAfterShot(fresh);
+        }
+        if (reason && process.env.DESK_DEBUG_GATE) {
+          const qs = await repo.listQuestions(s.id);
+          const ms = await repo.listMessages(s.id, false);
+          deps.log?.(`DEBUG gate ${s.title}: questions=${JSON.stringify(qs.map((q) => [q.question.slice(0, 20), q.open, q.askedAt]))} messages=${JSON.stringify(ms.map((m) => [m.text.slice(0, 30), m.delivered, m.createdAt]))} now=${new Date().toISOString()}`);
         }
         if (reason) {
           l.gateBlocks++;

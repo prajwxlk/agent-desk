@@ -316,7 +316,7 @@ async function runScenario(id, resumed) {
     return;
   }
 
-  await tool("desk_ask", {
+  const asked = await tool("desk_ask", {
     question: "Formal or friendly tone for the README?",
     context: "The code comments are informal, but the project is used by companies.",
     options: [
@@ -326,6 +326,13 @@ async function runScenario(id, resumed) {
     recommended: "Friendly",
     task: "Write the README section",
   });
+  // Like a real session: if the answer is already in the response, carry on with it.
+  const early = asked.out?.message_from_person;
+  if (early) {
+    note({ answeredInAsk: early });
+    await tool("desk_task", { task: "Write the README section", status: "done", files: ["README.md"], checks_met: [1, 2] });
+    await tool("desk_finish", { summary: `Wrote the section, as you answered: ${early.split("\n")[0].slice(0, 80)}`, tests: "none" });
+  }
   await stop();
   end();
 }

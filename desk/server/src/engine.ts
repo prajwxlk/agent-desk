@@ -20,6 +20,8 @@ export interface EngineOptions {
   log?: (line: string) => void;
   /** Per-call timeout in ms. */
   callTimeoutMs?: number;
+  /** How long a call waits for a restarting engine before failing. */
+  readyTimeoutMs?: number;
 }
 
 /** What the desk needs from an engine. Tests swap in a fake. */
@@ -54,6 +56,7 @@ export class NativeEngine extends EventEmitter implements EngineClient {
   private readyPromise?: Promise<void>;
   private _ready = false;
   private stderrTail: string[] = [];
+  private restarting = false;
   runKey?: string;
   engineInfo?: unknown;
 
@@ -102,20 +105,30 @@ export class NativeEngine extends EventEmitter implements EngineClient {
       }
     });
     const client = new Client({ name: "agent-desk", version: "0.1.0" }, { capabilities: {} });
+    // Until bootstrap succeeds this transport is not "the" engine, so its exit
+    // does not start a restart loop; a failed start is closed here instead.
     transport.onclose = () => this.onClosed(transport);
-    await client.connect(transport);
+    let boot: any;
+    try {
+      await client.connect(transport);
+      if (this.opts.surface !== "legacy") {
+        // One run per engine process: every later call carries this run_key so
+        // the desk's writes stay grouped and inspectable in Native.
+        boot = unwrapToolResult<any>(
+          "bootstrap",
+          await client.callTool({ name: "bootstrap", arguments: { format: "json" } }, undefined, { timeout: 60_000 }),
+        );
+      }
+    } catch (e) {
+      // Never leave a half-started engine holding the database.
+      await client.close().catch(() => undefined);
+      throw e;
+    }
     this.client = client;
     this.transport = transport;
-    if (this.opts.surface !== "legacy") {
-      // One run per engine process: every later call carries this run_key so
-      // the desk's writes stay grouped and inspectable in Native.
-      const boot = unwrapToolResult<any>(
-        "bootstrap",
-        await client.callTool({ name: "bootstrap", arguments: { format: "json" } }, undefined, { timeout: 60_000 }),
-      );
-      this.runKey = boot?.run?.run_key;
-      this.engineInfo = boot?.engine;
-    }
+    this.runKey = boot?.run?.run_key;
+    this.engineInfo = boot?.engine;
+    this.restarting = false;
     this._ready = true;
     this.restartDelayMs = 500;
     this.log(`engine started (pid ${transport.pid ?? "?"}, surface ${this.opts.surface})`);
@@ -127,7 +140,8 @@ export class NativeEngine extends EventEmitter implements EngineClient {
     this._ready = false;
     this.client = undefined;
     this.transport = undefined;
-    if (this.stopping) return;
+    if (this.stopping || this.restarting) return;
+    this.restarting = true;
     const delay = this.restartDelayMs;
     this.restartDelayMs = Math.min(this.restartDelayMs * 2, 30_000);
     this.log(`engine exited unexpectedly; restarting in ${delay} ms. Last stderr: ${this.stderrTail.slice(-3).join(" | ")}`);
@@ -157,7 +171,20 @@ export class NativeEngine extends EventEmitter implements EngineClient {
 
   call<T = any>(tool: string, args: Record<string, unknown> | (() => Record<string, unknown>)): Promise<T> {
     const run = async () => {
-      if (!this._ready) await this.readyPromise;
+      if (!this._ready) {
+        // Wait a while for a restart, then fail fast rather than hang every caller.
+        const ready = this.readyPromise;
+        if (!ready) throw new EngineError("Native engine is not running", tool);
+        let timer: NodeJS.Timeout | undefined;
+        const timedOut = new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new EngineError("Native engine is not running (restarting)", tool)), this.opts.readyTimeoutMs ?? 20_000);
+        });
+        try {
+          await Promise.race([ready, timedOut]);
+        } finally {
+          clearTimeout(timer);
+        }
+      }
       const client = this.client;
       if (!client) throw new EngineError("Native engine is not running", tool);
       const result = await client.callTool(

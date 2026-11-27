@@ -112,7 +112,12 @@ export function apiRouter(deps: {
     if (!existsSync(full)) return res.status(404).end();
     res.setHeader("Content-Type", file.endsWith(".png") ? "image/png" : file.endsWith(".webp") ? "image/webp" : "image/jpeg");
     res.setHeader("Cache-Control", "private, max-age=31536000, immutable");
-    createReadStream(full).pipe(res);
+    const stream = createReadStream(full);
+    stream.on("error", () => {
+      if (!res.headersSent) res.status(404);
+      res.end();
+    });
+    stream.pipe(res);
   });
 
   r.get("/permissions", (_req, res) => res.json(deps.permissions.pending()));

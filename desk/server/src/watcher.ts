@@ -77,8 +77,11 @@ export class SessionWatcher {
       const prev = this.live.peek(s.id)?.cli;
       const state = (a.state as CliState | undefined) ?? (a.status === "busy" ? "working" : a.status === "waiting" ? "blocked" : prev?.state);
       const changed = prev?.state !== state || prev?.status !== a.status || prev?.waitingFor !== a.waitingFor;
+      const turnOver = state === "done" || state === "stopped" || state === "failed";
       if (!changed) {
         if (prev) prev.seenAt = Date.now();
+        // Messages that could not be delivered earlier (a failed resume): try again, throttled.
+        if (turnOver) void this.actions.deliverPending(s.id, { retry: true });
         continue;
       }
       this.live.update(s.id, (l) => {
@@ -87,8 +90,9 @@ export class SessionWatcher {
         if (state === "working") l.stoppedIdle = false;
       });
       if (a.id && a.id !== s.shortId) await this.repo.updateSession(s.id, { shortId: a.id }, "record the background session's short id");
-      // A session that is no longer working can take queued messages.
-      if (prev?.state === "working" && state !== "working") void this.actions.deliverPending(s.id);
+      // A session whose turn is over can take queued messages, including the
+      // first time the desk sees it after a restart.
+      if (turnOver) void this.actions.deliverPending(s.id);
     }
   }
 }

@@ -122,6 +122,9 @@ export async function startDeskServer(opts: DeskServerOptions = {}) {
 }
 
 const isMain = process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, "/").split("/").pop()!);
+// One failed background task must not take the desk down: log it instead of exiting.
+process.on("unhandledRejection", (e: any) => log(`unhandled: ${e?.stack ?? e}`));
+
 if (isMain && !process.env.DESK_NO_AUTOSTART) {
   startDeskServer()
     .then(async (d) => {

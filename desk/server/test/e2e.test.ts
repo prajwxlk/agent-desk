@@ -128,7 +128,8 @@ describe.skipIf(!HAS_ENGINE)("desk end to end, with a fake claude", () => {
     const t = transcript(shortIdOf(running.card.claudeId!));
     const viaResume = t.find((x) => x.resumedWith)?.resumedWith ?? "";
     const viaStop = t.filter((x) => x.hook === "Stop").map((x) => x.out?.reason ?? "").join(" ");
-    expect(`${viaResume} ${viaStop}`).toMatch(/answered your question "Formal or friendly tone for the README\?": Friendly/);
+    const viaAsk = t.find((x) => x.answeredInAsk)?.answeredInAsk ?? "";
+    expect(`${viaResume} ${viaStop} ${viaAsk}`).toMatch(/answered your question "Formal or friendly tone for the README\?": Friendly/);
     expect(t.filter((x) => x.gate && /without reporting/.test(x.gate))).toHaveLength(0);
   });
 
@@ -252,6 +253,39 @@ describe.skipIf(!HAS_ENGINE)("desk end to end, with a fake claude", () => {
     });
     expect(c.column).toBe("needs");
     expect(c.blocked!.command).toContain("claude");
+  });
+
+  it("a message is delivered exactly once, even to two hooks at the same time", async () => {
+    const { sessionToken } = await import("../src/config.ts");
+    const s = await desk!.repo.createSession({ projectId, title: "Parallel hooks", task: "x", place: "here", cwd: "/tmp", claudeSessionId: crypto.randomUUID() });
+    await desk!.repo.queueMessage(s.id, "Only once, please.");
+    const hook = () =>
+      fetch(`${BASE}/hooks/${sessionToken(s.id)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ session_id: s.claudeSessionId, hook_event_name: "PostToolUse", tool_name: "Read", tool_input: { file_path: "/tmp/a" } }),
+      }).then((r) => r.json());
+    const outs = await Promise.all([hook(), hook(), hook()]);
+    const delivered = outs.filter((o: any) => o.hookSpecificOutput?.additionalContext?.includes("Only once, please."));
+    expect(delivered).toHaveLength(1);
+    await until("the message to be marked delivered", async () => (await desk!.repo.listMessages(s.id)).length === 0);
+    // A hook for a session the desk did not start is refused.
+    const forged = await fetch(`${BASE}/hooks/${s.id}.0000000000000000000000`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    expect(forged.status).toBe(403);
+    await post(`/sessions/${s.id}/close`); // never launched; keep it out of the restart check
+  });
+
+  it("a double-submitted answer records one decision", async () => {
+    const s = await desk!.repo.createSession({ projectId, title: "Double answer", task: "x", place: "here", cwd: "/tmp", claudeSessionId: crypto.randomUUID() });
+    await desk!.repo.createQuestion(s.id, { question: "A or B?", context: "Pick one.", options: [{ title: "A", consequence: "a" }, { title: "B", consequence: "b" }] });
+    const answer = () => fetch(`${BASE}/api/sessions/${s.id}/answer`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ answer: "A" }) });
+    const statuses = (await Promise.all([answer(), answer()])).map((r) => r.status).sort();
+    expect(statuses).toEqual([200, 409]);
+    const decisions = (await desk!.repo.listDecisions(projectId)).filter((d) => d.sessionId === s.id);
+    expect(decisions).toHaveLength(1);
+    // Try again is refused when nothing failed to start.
+    await expect(post(`/sessions/${s.id}/retry`)).rejects.toThrow(/409/);
+    await post(`/sessions/${s.id}/close`); // never launched; keep it out of the restart check
   });
 
   it("M6: desk:backup writes a verified snapshot through export_snapshot", async () => {

@@ -965,8 +965,32 @@ export class DeskRepo {
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   }
 
+  /** Message ids some channel is delivering right now. Claimed synchronously, so two channels never take the same message. */
+  private claimed = new Set<string>();
+
+  /**
+   * Take the pending messages no other channel has taken. The claim is made with
+   * no await between the read and the claim, so it is atomic in this process.
+   * Follow with markDelivered (it went out) or releaseClaims (it did not).
+   */
+  async claimPending(sessionId: string): Promise<MessageRow[]> {
+    const pending = await this.listMessages(sessionId);
+    const mine = pending.filter((m) => !this.claimed.has(m.id));
+    for (const m of mine) this.claimed.add(m.id);
+    return mine;
+  }
+
+  releaseClaims(ids: string[]) {
+    for (const id of ids) this.claimed.delete(id);
+  }
+
   async markDelivered(ids: string[], how: string): Promise<void> {
-    for (const id of ids) await this.update(id, { lifecycle: "resolved", summary: how }, "mark a message delivered");
+    try {
+      for (const id of ids) await this.update(id, { lifecycle: "resolved", summary: how }, "mark a message delivered");
+    } finally {
+      // Once resolved, listMessages no longer returns them; the claim can go.
+      this.releaseClaims(ids);
+    }
   }
 
   // ------------------------------------------------------------ before and after

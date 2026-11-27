@@ -151,3 +151,22 @@ Messages to a working session are kept in Native until delivered, then delivered
 | Does "Merge the pull request" merge? | No, by default it opens the PR page (`merge: "open"`); `merge: "gh"` runs `gh pr merge`. |
 | Done-when checks | A Markdown task list in the goal's body. |
 | Open question as Message or Annotation | `Annotation/comment` (see the mapping doc). |
+
+## Independent review and fixes
+
+After M6 a separate reviewer read the server cold and reported ten issues; all were real and are fixed, and the tests now cover the races:
+
+1. **A message could be delivered twice** (parallel PostToolUse hooks, or a hook and a resume at once). Messages are now claimed in memory with no await between read and claim, and a hook's claim is confirmed only when its response is actually sent. Test: three hooks at once, one gets the message.
+2. **An engine error in a background delivery could crash the server.** `deliverPending` never throws, and unhandled rejections are logged instead of exiting.
+3. **A message could resume a session that was still alive**, forking it. The desk resumes only when Claude Code says the turn is over (`done`, `stopped`, `failed`, or the session ended). The watcher retries delivery when it first sees a finished turn (also after a desk restart) and retries failed resumes every 20 s.
+4. **A failed engine start could leave a second writer running.** The client is adopted only after `bootstrap` succeeds, a failed start is closed, and one restart loop runs at a time.
+5. **Calls could wait forever while the engine was down.** They now fail after 20 s.
+6. **A slow hook could mark a message delivered after Claude Code had given up on it.** Hooks stop handing over messages near their timeout, and release them if the connection closed.
+7. **A finished session hid a later failure or permission prompt**, and a message that restarted a finished session left it under Ready to review. Both fixed.
+8. **Double submits** of an answer, a start-item or a retry are refused with 409. Test: two answers at once record one decision.
+9. **The stop gate could block more than once per stop.** It now counts per stop, not per tool call.
+10. **An unreadable screenshot file could crash the server.** Stream errors end the response.
+
+Two more races turned up while fixing these, both from answering at the exact moment a session ends its turn. The Stop hook now reads questions before messages (the opposite order to the answer's writes). And when the answer arrives while `desk_ask` is still being written, the answer comes back in that response, and the response now says "carry on" instead of "end your turn". `rules.md` says the same.
+
+`npm test`: 22 tests, four clean runs in a row. The real Claude Code smoke test still passes ($0.006).

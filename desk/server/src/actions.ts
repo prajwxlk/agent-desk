@@ -161,6 +161,8 @@ export class DeskActions {
 
   /** Try again after a launch problem, for example once the folder is trusted. */
   async retry(sessionId: string) {
+    if (this.launching.has(sessionId)) throw new ActionError("It is starting already.", 409);
+    if (!this.live.peek(sessionId)?.launchError) throw new ActionError("This session started; there is nothing to retry.", 409);
     const s = await this.mustSession(sessionId);
     if (!s.claudeSessionId || !s.cwd) throw new ActionError("This session has nothing to retry.");
     await this.launch(s);
@@ -174,27 +176,47 @@ export class DeskActions {
     return s;
   }
 
-  private isWorking(s: SessionRow): boolean {
-    const cli = this.live.peek(s.id)?.cli;
-    return cli?.state === "working" || cli?.status === "busy";
+  /**
+   * Safe to `claude --resume` only when Claude Code says the turn is over.
+   * A session at a permission prompt, waiting for input, or not yet seen by the
+   * watcher (just launched, or the desk just restarted) is not: resuming it would
+   * start a second copy. Its messages wait for a hook or the next turn end.
+   */
+  canResume(id: string): boolean {
+    const l = this.live.peek(id);
+    if (!l) return false;
+    if (l.ended || l.stoppedIdle) return true;
+    return l.cli?.state === "done" || l.cli?.state === "stopped" || l.cli?.state === "failed";
   }
 
+  private lastResumeAttempt = new Map<string, number>();
+
   /**
-   * Hand pending messages to a session that is not working, with `claude --resume <id> --bg`.
-   * A working session gets them in its next desk tool response or PostToolUse hook instead.
+   * Hand pending messages to a session whose turn is over, with `claude --resume <id> --bg`.
+   * A working session gets them in its next desk tool response or hook instead.
+   * Never throws: it runs from timers and the watcher.
    */
-  async deliverPending(sessionId: string): Promise<boolean> {
-    const s = await this.repo.getSession(sessionId);
-    if (!s || !s.claudeSessionId || s.sample || s.place === "cloud") return false;
-    if (this.isWorking(s) || this.resuming.has(s.id)) return false;
-    const pending = await this.repo.listMessages(s.id);
-    if (!pending.length) return false;
-    this.resuming.add(s.id);
+  async deliverPending(sessionId: string, opts: { retry?: boolean } = {}): Promise<boolean> {
+    // Claim the session before any await, so two callers never resume it twice.
+    if (this.resuming.has(sessionId)) return false;
+    if (opts.retry && Date.now() - (this.lastResumeAttempt.get(sessionId) ?? 0) < 20_000) return false;
+    this.resuming.add(sessionId);
+    let claimed: string[] = [];
     try {
+      const s = await this.repo.getSession(sessionId);
+      if (!s || !s.claudeSessionId || s.sample || s.place === "cloud" || s.lifecycle === "closed") return false;
+      if (!this.canResume(s.id)) return false;
+      const pending = await this.repo.claimPending(s.id);
+      claimed = pending.map((m) => m.id);
+      if (!pending.length) return false;
+      this.lastResumeAttempt.set(s.id, Date.now());
       const text = pending.map((m) => m.text).join("\n\n");
       const r = await this.claude.resumeBg(s.claudeSessionId, text, { cwd: s.cwd!, ...this.wiringFor(s) });
-      await this.repo.markDelivered(pending.map((m) => m.id), "delivered with claude --resume");
+      await this.repo.markDelivered(claimed, "delivered with claude --resume");
+      claimed = [];
+      // A finished session that takes new work is running again.
       const patch: any = { deskState: null };
+      if (s.finishedAt) Object.assign(patch, { finishedAt: null, lifecycle: "in_progress" });
       if (r.newSessionId && r.newSessionId !== s.claudeSessionId) patch.claudeSessionId = r.newSessionId;
       if (r.shortId) patch.shortId = r.shortId;
       await this.repo.updateSession(s.id, patch, "the session was resumed with your message");
@@ -207,18 +229,33 @@ export class DeskActions {
       });
       return true;
     } catch (e: any) {
-      this.log(`resume failed for ${s.title}: ${e.message}`);
+      this.log(`resume failed for ${sessionId}: ${e?.message ?? e}`);
       if (e instanceof UntrustedFolderError)
-        this.live.update(s.id, (l) => (l.launchError = { kind: "untrusted", text: "Claude Code has not trusted this folder yet.", command: `cd "${s.cwd}" && claude` }));
+        this.live.update(sessionId, (l) => (l.launchError = { kind: "untrusted", text: "Claude Code has not trusted this folder yet.", command: `cd "${e.folder}" && claude` }));
       return false;
     } finally {
-      this.resuming.delete(s.id);
+      if (claimed.length) this.repo.releaseClaims(claimed);
+      this.resuming.delete(sessionId);
     }
   }
+
+  /** Sessions with an answer being written, so a double submit cannot answer twice. */
+  private answering = new Set<string>();
 
   async answer(sessionId: string, input: { questionId?: string; answer: string }) {
     const answer = input.answer?.trim();
     if (!answer) throw new ActionError("Type an answer first.");
+    if (this.answering.has(sessionId)) throw new ActionError("This question is being answered already.", 409);
+    this.answering.add(sessionId);
+    try {
+      return await this.answerOnce(sessionId, answer, input.questionId);
+    } finally {
+      this.answering.delete(sessionId);
+    }
+  }
+
+  private async answerOnce(sessionId: string, answer: string, questionId?: string) {
+    const input = { questionId };
     const s = await this.mustSession(sessionId);
     const open = (await this.repo.listQuestions(s.id)).filter((q) => q.open);
     const q = input.questionId ? open.find((x) => x.id === input.questionId) : open[0];
@@ -300,7 +337,20 @@ export class DeskActions {
 
   // ------------------------------------------------------------ parked and suggested items
 
+  /** Items being started right now, so a double click cannot launch two sessions. */
+  private startingItems = new Set<string>();
+
   async startItem(itemId: string, where: "here" | "worktree" | "cloud") {
+    if (this.startingItems.has(itemId)) throw new ActionError("That item is being started already.", 409);
+    this.startingItems.add(itemId);
+    try {
+      return await this.startItemOnce(itemId, where);
+    } finally {
+      this.startingItems.delete(itemId);
+    }
+  }
+
+  private async startItemOnce(itemId: string, where: "here" | "worktree" | "cloud") {
     const item = await this.repo.getItem(itemId);
     if (!item) throw new ActionError("No such item.", 404);
     if (item.origin === "asked") throw new ActionError("That is a planned task, not a parked or suggested item.");

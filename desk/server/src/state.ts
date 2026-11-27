@@ -163,7 +163,12 @@ export function deriveState(s: SessionRow, live: LiveSession | undefined, openQu
   if (s.lifecycle === "closed") return "stopped";
   if (openQuestions.length) return "asking";
   if (live?.permission || live?.launchError) return "blocked";
-  if (s.finishedAt) return "finished";
+  if (s.finishedAt) {
+    // A finished session that then failed, or sits at a permission prompt, needs you.
+    if (live?.cli?.state === "failed") return "failed";
+    if (live?.cli?.state === "blocked" && live.cli.waitingFor === "permission prompt") return "blocked";
+    return "finished";
+  }
   if (s.sample && s.sampleState) return s.sampleState === "asking" ? "working" : (s.sampleState as SessionState);
   const cli = live?.cli?.state;
   if (cli === "blocked") return "blocked";
