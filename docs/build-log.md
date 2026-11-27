@@ -77,3 +77,23 @@ From the official docs (hooks, agent view, CLI, permissions, MCP), fetched 2026-
 - A POST carrying `Origin: https://evil.example` is refused; the server binds to 127.0.0.1.
 
 **Found on the way.** Native counts archived records as live members of their folder, so a folder that ever held records can never be archived (deleting needs a prepared plan). The seed's `--reset` archives sample records but keeps the sample project folders and reuses them.
+
+## M2 UI on seeded data
+
+**Built.** `desk/web`: Next.js 16.4 (App Router, Turbopack), shadcn/ui style `new-york` with base colour `neutral`, lucide icons, Geist (from the `geist` package, so no network is needed at build time), TanStack Query, one `EventSource` on `/api/stream`. Light theme only; the tokens in PLAN.md are the CSS variables in `app/globals.css`. Two routes: `/` (Home) and `/s/[id]` (session page).
+
+- Home: 232 px sidebar (Sessions, Context, project filter with counts, + for a new project), header with the Ctrl K command button and the one filled button, three columns with state-coloured count badges, cards with place and age, title, one state line, 4 px progress bar and meta line.
+- Card hover card (744 px, from the "card expanded" board but with the plan's content): question with options and a custom answer on the left (answering works there), goal, now, changes, before/after thumbnails, suggestions and notes on the right.
+- Session page B1: 56 px rail, breadcrumb, 22 px title, goal line with "N of M checks met" and "Reads N notes", next-needs-you, Stop (only while working), Open in Claude Code (copies the `claude attach` command). Left column in all three states from the boards, plus the states the plan's column rules need: permission request (Allow / Deny), approve in the terminal, folder not trusted (copy the command, Try again), failed, stopped, cloud.
+- Right column: Changes with status dots, Found along the way, Suggested next (hover card with Start here, Start in new worktree, Start in cloud; a fixed item shows what was found and done with "See this change"), Before and after card with the dashed frame for a missing after, and the dialog with a tab per change.
+- Dialogs and sheets: New session, New project (start fresh, clone, link a folder), Command menu, Context sheet, Goal, Changes, Before and after. Toasts with Sonner.
+
+**One deliberate deviation.** shadcn's HoverCard content cannot be reached with the keyboard (Radix renders it outside the tab order). `components/hover-panel.tsx` builds the same thing on Radix Popover: it opens on hover, focus and click, Tab moves into it, Shift+Tab back out, Escape closes it. That is what makes the check below pass.
+
+**Checks.**
+
+- No page scroll at 1440 by 900 or at 1280 by 800, on Home and the session page in every state (`desk/server/scripts/screens.mjs` measures it).
+- Keyboard only (`desk/server/scripts/keyboard-check.mjs`): Tab to the "Rebuild the pricing page" card opens its hover card, Tab moves into it, Enter opens the session, Tab to "Default to annual", Enter answers; the card moves to Running.
+- Screens are in `design/screens/` for comparing with the boards. Board sources are in `design/source/`.
+
+**For you to check.** I compared the screens with the board sources, not with rendered board images: rendering the boards needs the design canvas's runtime, and running that downloaded script was blocked here. Please export the boards as images into `design/` as the plan says, and compare them with `design/screens/`.
