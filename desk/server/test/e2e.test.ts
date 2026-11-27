@@ -1,0 +1,250 @@
+/**
+ * End to end: the real desk server and Native engine (on a throwaway database),
+ * with a fake `claude` that acts out sessions through the desk tools and hooks.
+ * These are the checks from PLAN.md's milestones M3 to M6.
+ */
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createServer, type Server } from "node:http";
+import { existsSync, readFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { engineBinary } from "../src/paths.ts";
+import { startDeskServer } from "../src/main.ts";
+import type { SessionCardDTO, SessionPageDTO } from "../src/types.ts";
+
+const HAS_ENGINE = existsSync(engineBinary());
+const BASE = `http://127.0.0.1:${process.env.DESK_SERVER_PORT}`;
+const FAKE_DIR = process.env.FAKE_CLAUDE_DIR!;
+
+let desk: Awaited<ReturnType<typeof startDeskServer>> | undefined;
+let page: Server;
+let pageUrl = "";
+
+async function api<T = any>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${BASE}/api${path}`, { ...init, headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) } });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(`${path}: ${res.status} ${body.error ?? ""}`);
+  return body as T;
+}
+const post = <T = any>(path: string, body: unknown = {}) => api<T>(path, { method: "POST", body: JSON.stringify(body) });
+
+async function until<T>(what: string, fn: () => Promise<T | undefined | null | false>, ms = 45_000): Promise<T> {
+  const start = Date.now();
+  let last: unknown;
+  while (Date.now() - start < ms) {
+    try {
+      const v = await fn();
+      if (v) return v as T;
+    } catch (e) {
+      last = e;
+    }
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  throw new Error(`timed out waiting for ${what}${last ? `: ${last}` : ""}`);
+}
+
+const card = async (id: string) => (await api<{ cards: SessionCardDTO[] }>("/sessions")).cards.find((c) => c.id === id);
+const sessionPage = (id: string) => api<SessionPageDTO>(`/sessions/${id}`);
+const transcript = (claudeShort: string) =>
+  readFileSync(join(FAKE_DIR, `${claudeShort}.transcript.jsonl`), "utf8")
+    .trim()
+    .split("\n")
+    .map((l) => JSON.parse(l));
+const shortIdOf = (claudeSessionId: string) => JSON.parse(readFileSync(join(FAKE_DIR, "agents.json"), "utf8")).find((a: any) => a.sessionId === claudeSessionId)?.id;
+
+let projectId = "";
+
+describe.skipIf(!HAS_ENGINE)("desk end to end, with a fake claude", () => {
+  beforeAll(async () => {
+    mkdirSync(FAKE_DIR, { recursive: true });
+    desk = await startDeskServer({ watch: true });
+    // A page for before and after pictures.
+    let version = "before";
+    page = createServer((req, res) => {
+      if (req.url === "/flip") {
+        version = "after";
+        return res.end("ok");
+      }
+      res.setHeader("Content-Type", "text/html");
+      res.end(`<html><body style="font:32px sans-serif;padding:40px;background:${version === "before" ? "#fff" : "#dbeafe"}"><h1>Pricing, ${version}</h1></body></html>`);
+    });
+    await new Promise<void>((r) => page.listen(0, "127.0.0.1", () => r()));
+    pageUrl = `http://127.0.0.1:${(page.address() as any).port}/`;
+    const p = await post("/projects", { mode: "new", name: "Test site" });
+    projectId = p.id;
+  });
+
+  afterAll(async () => {
+    await desk?.shutdown();
+    await new Promise<void>((r) => page?.close(() => r()));
+  });
+
+  it("M1: a second desk server refuses to start", async () => {
+    // In this process.
+    await expect(startDeskServer({ watch: false, port: 4392 })).rejects.toThrow(/one writer per database/);
+    // And as a separate process, which is how it happens for real.
+    const { spawnSync } = await import("node:child_process");
+    const env = { ...process.env, DESK_SERVER_PORT: "4393" } as Record<string, string>;
+    delete env.DESK_NO_AUTOSTART;
+    const tsx = join(__dirname, "..", "..", "..", "node_modules", "tsx", "dist", "cli.mjs");
+    const r = spawnSync(process.execPath, [tsx, join(__dirname, "..", "src", "main.ts")], { env, encoding: "utf8", timeout: 60_000 });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toMatch(/Another desk server \(pid \d+\) already owns this database/);
+  });
+
+  it("M3: a session runs, asks, continues after the answer, and lands in Ready to review", async () => {
+    const { id } = await post("/sessions", { task: "Write a README intro. [scenario:ask]", projectId, place: "worktree" });
+    // Running, with a live activity line and a plan.
+    const running = await until("the session to show its plan", async () => {
+      const p = await sessionPage(id);
+      return p.changes.length > 0 && p.card.column === "running" ? p : null;
+    });
+    expect(running.goal?.sentence).toMatch(/README/);
+    // Asks a question that shows under Needs you.
+    const asking = await until("the question", async () => {
+      const c = await card(id);
+      return c?.column === "needs" && c.question ? c : null;
+    });
+    expect(asking.state).toBe("asking");
+    expect(asking.question!.options.map((o) => o.title)).toEqual(["Friendly", "Formal"]);
+    expect(asking.question!.options[0]!.recommended).toBe(true);
+    const p1 = await sessionPage(id);
+    expect(p1.changes.find((c) => c.title === "Write the README section")?.status).toBe("waiting");
+    expect(p1.found[0]?.title).toBe("Typo in the licence file");
+    expect(p1.suggested[0]?.title).toBe("Add a contributing guide");
+    expect(p1.filesChanged).toBeGreaterThan(0);
+
+    // Answer it; the desk resumes the session with the answer.
+    await until("the fake session to end its turn", async () => (await card(id))?.state === "asking" && shortIdOf(running.card.claudeId!));
+    await post(`/sessions/${id}/answer`, { answer: "Friendly" });
+    const done = await until("Ready to review", async () => {
+      const c = await card(id);
+      return c?.column === "review" ? c : null;
+    });
+    expect(done.state).toBe("finished");
+    const p2 = await sessionPage(id);
+    expect(p2.finished?.summary).toMatch(/as you answered: The person answered your question/);
+    expect(p2.answers[0]?.answer).toBe("Friendly");
+    expect(p2.goal?.checks.every((c) => c.met)).toBe(true);
+    const t = transcript(shortIdOf(running.card.claudeId!));
+    expect(t.find((x) => x.resumedWith)?.resumedWith).toMatch(/Friendly/);
+  });
+
+  it("M3: a message to a working session arrives in its next tool response or hook", async () => {
+    const { id } = await post("/sessions", { task: "Keep busy. [scenario:slow]", projectId, place: "here" });
+    await until("working", async () => (await card(id))?.state === "working" && (await sessionPage(id)).changes.length > 0);
+    const r = await post(`/sessions/${id}/message`, { text: "Please also mention the licence." });
+    expect(r.queued).toBe(true);
+    const s = await sessionPage(id);
+    const short = shortIdOf(s.card.claudeId!);
+    await until("the message to reach the session", async () =>
+      transcript(short).some((x) => JSON.stringify(x.out ?? "").includes("Please also mention the licence")),
+    );
+    await post(`/sessions/${id}/stop`);
+    await until("stopped", async () => ["stopped", "idle"].includes((await card(id))?.state ?? ""));
+  });
+
+  it("M4: the stop gate sends back a session that stops without reporting, once", async () => {
+    const { id } = await post("/sessions", { task: "Write it and stop. [scenario:skip-finish]", projectId, place: "worktree" });
+    const done = await until("Ready to review", async () => {
+      const c = await card(id);
+      return c?.column === "review" ? c : null;
+    });
+    const s = await sessionPage(id);
+    const t = transcript(shortIdOf(s.card.claudeId!));
+    const gates = t.filter((x) => x.gate);
+    expect(gates.length).toBe(1);
+    expect(gates[0].gate).toMatch(/without reporting/);
+    expect(done.state).toBe("finished");
+  });
+
+  it("M4: a page change ends with a captured pair, and a missing after picture is sent back once", async () => {
+    const { id } = await post("/sessions", { task: `Restyle the page. [scenario:shots:${pageUrl}]`, projectId, place: "worktree" });
+    await until("the before picture", async () => (await sessionPage(id)).shots.some((x) => x.before));
+    await fetch(`${pageUrl}flip`);
+    const p = await until("a full pair and Ready to review", async () => {
+      const pg = await sessionPage(id);
+      return pg.card.column === "review" && pg.shots[0]?.after ? pg : null;
+    });
+    const pair = p.shots[0]!;
+    expect(pair.before!.sha256).not.toBe(pair.after!.sha256);
+    const img = await fetch(`${BASE}${pair.after!.url}`);
+    expect(img.headers.get("content-type")).toBe("image/png");
+    expect((await img.arrayBuffer()).byteLength).toBeGreaterThan(1000);
+    const gates = transcript(shortIdOf(p.card.claudeId!)).filter((x) => x.gate);
+    expect(gates.length).toBe(1);
+    expect(gates[0].gate).toMatch(/no after picture/);
+  });
+
+  it("M5: a parked item starts a linked session in a new worktree", async () => {
+    const { cards } = await api<{ cards: SessionCardDTO[] }>("/sessions");
+    const withParked = cards.find((c) => c.title.startsWith("Write a README intro"))!;
+    const parent = await sessionPage(withParked.id);
+    const parked = parent.found.find((f) => f.status === "parked")!;
+    const out = await post(`/items/${parked.id}/start`, { where: "worktree" });
+    expect(out.sessionId).not.toBe(withParked.id);
+    const child = await until("the new session", async () => {
+      const p = await sessionPage(out.sessionId);
+      return p.changes.length ? p : null;
+    });
+    expect(child.card.title).toBe("Typo in the licence file");
+    const after = await sessionPage(withParked.id);
+    expect(after.found.find((f) => f.id === parked.id)?.startedSessionId).toBe(out.sessionId);
+    await expect(post(`/items/${parked.id}/start`, { where: "worktree" })).rejects.toThrow(/409/);
+  });
+
+  it("M5: a shell command is approved from the desk", async () => {
+    const { id } = await post("/sessions", { task: "Build it. [scenario:permission]", projectId, place: "worktree" });
+    const perm = await until("the permission request", async () => {
+      const c = await card(id);
+      return c?.blocked?.permission ? c.blocked.permission : null;
+    });
+    expect(perm.toolName).toBe("Bash");
+    expect(perm.summary).toMatch(/npm run build/);
+    expect((await card(id))?.column).toBe("needs");
+    await post(`/permissions/${perm.id}`, { decision: "allow" });
+    const p = await until("finished", async () => {
+      const pg = await sessionPage(id);
+      return pg.card.column === "review" ? pg : null;
+    });
+    expect(p.finished?.summary).toBe("Permission was allow.");
+  });
+
+  it("M5: a note added on the desk is returned by the next desk_begin", async () => {
+    await post("/context", { body: "Always use British spelling.", scope: "all" });
+    await post("/context", { body: "Test site: the brand colour is blue.", scope: "project", scopeId: projectId });
+    const { id } = await post("/sessions", { task: "Quick one. [scenario:finish]", projectId, place: "worktree" });
+    const p = await until("finished", async () => {
+      const pg = await sessionPage(id);
+      return pg.card.column === "review" ? pg : null;
+    });
+    const notes = transcript(shortIdOf(p.card.claudeId!)).find((x) => x.contextNotes)?.contextNotes ?? [];
+    expect(notes.map((n: any) => n.body)).toEqual(expect.arrayContaining(["Always use British spelling.", "Test site: the brand colour is blue."]));
+    expect(p.notes.length).toBe(2);
+  });
+
+  it("M3: an untrusted folder shows the one-time command instead of failing silently", async () => {
+    const proj = await post("/projects", { mode: "new", name: "Untrusted repo" });
+    writeFileSync(join(proj.path, ".untrusted"), "");
+    const { id } = await post("/sessions", { task: "Anything.", projectId: proj.id, place: "worktree" });
+    const c = await until("the trust prompt", async () => {
+      const x = await card(id);
+      return x?.blocked?.kind === "untrusted" ? x : null;
+    });
+    expect(c.column).toBe("needs");
+    expect(c.blocked!.command).toContain("claude");
+  });
+
+  it("M6: after a restart, Home shows the same sessions in the same columns", async () => {
+    const before = (await api<{ cards: SessionCardDTO[] }>("/sessions")).cards;
+    const shape = (cs: SessionCardDTO[]) => cs.map((c) => `${c.title}:${c.column}`).sort();
+    await desk!.shutdown();
+    desk = await startDeskServer({ watch: true });
+    let last: SessionCardDTO[] = [];
+    const after = await until("the cards to settle", async () => {
+      const cs = (await api<{ cards: SessionCardDTO[] }>("/sessions")).cards;
+      last = cs;
+      return JSON.stringify(shape(cs)) === JSON.stringify(shape(before)) ? cs : null;
+    }, 15_000).catch(() => last);
+    expect(shape(after)).toEqual(shape(before));
+  });
+});

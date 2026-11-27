@@ -1,0 +1,331 @@
+#!/usr/bin/env node
+/**
+ * A fake `claude` CLI for tests. It answers the commands the desk uses and acts
+ * out a scripted session that really calls the desk tools over MCP and really
+ * posts hooks, so the desk can be tested end to end without Claude Code.
+ *
+ * State lives in $FAKE_CLAUDE_DIR (agents.json, logs, transcripts).
+ * The scenario is picked by a "[scenario:name]" tag in the prompt.
+ *
+ *   ask (default)     plan, edit, ask a question, stop; on resume finish
+ *   finish            plan, edit, finish
+ *   skip-finish       plan, edit, stop without reporting (the gate sends it back once)
+ *   shots:<url>       plan, before picture, edit, done with no after picture, finish
+ *                     (the gate sends it back), then after picture and finish
+ *   permission        plan, then wait on a permission request for a shell command
+ *   slow              plan, then keep working (activity) for a long time
+ */
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync } from "node:fs";
+import { join } from "node:path";
+import { randomBytes } from "node:crypto";
+
+const DIR = process.env.FAKE_CLAUDE_DIR || join(process.cwd(), ".fake-claude");
+mkdirSync(DIR, { recursive: true });
+const AGENTS = join(DIR, "agents.json");
+
+function load() {
+  try {
+    return JSON.parse(readFileSync(AGENTS, "utf8"));
+  } catch {
+    return [];
+  }
+}
+function save(list) {
+  writeFileSync(AGENTS, JSON.stringify(list, null, 2));
+}
+function update(id, patch) {
+  const list = load();
+  const a = list.find((x) => x.id === id);
+  if (a) Object.assign(a, patch);
+  save(list);
+  return a;
+}
+function log(id, line) {
+  appendFileSync(join(DIR, `${id}.log`), `${new Date().toISOString()} ${line}\n`);
+}
+
+function flag(args, name) {
+  const i = args.indexOf(name);
+  return i >= 0 ? args[i + 1] : undefined;
+}
+function prompt(args) {
+  const i = args.indexOf("--");
+  return i >= 0 ? args.slice(i + 1).join(" ") : args[args.length - 1];
+}
+
+const args = process.argv.slice(2);
+
+// ---------------------------------------------------------------- CLI commands
+
+if (args[0] === "--version") {
+  console.log("2.1.332 (Claude Code) [fake]");
+  process.exit(0);
+}
+
+if (args[0] === "agents") {
+  const all = args.includes("--all");
+  const list = load().filter((a) => all || ["working", "blocked"].includes(a.state));
+  console.log(JSON.stringify(list.map(({ wiring, prompt: _p, ...a }) => a), null, 2));
+  process.exit(0);
+}
+
+if (args[0] === "stop" || args[0] === "kill") {
+  const a = load().find((x) => x.id === args[1] || x.sessionId === args[1]);
+  if (!a) {
+    console.error(`No session ${args[1]}`);
+    process.exit(1);
+  }
+  if (a.runner) {
+    try {
+      process.kill(a.runner);
+    } catch {}
+  }
+  update(a.id, { state: "stopped", status: undefined, runner: undefined });
+  console.log(`Stopped ${a.id}`);
+  process.exit(0);
+}
+
+if (args[0] === "logs") {
+  const a = load().find((x) => x.id === args[1] || x.name === args[1]);
+  const f = a && join(DIR, `${a.id}.log`);
+  console.log(f && existsSync(f) ? readFileSync(f, "utf8") : "");
+  process.exit(0);
+}
+
+if (args[0] === "__run") {
+  await runScenario(args[1], args[2] === "resume");
+  process.exit(0);
+}
+
+if (args.includes("--cloud")) {
+  console.log(`Created cloud session: https://claude.ai/code/session_fake${randomBytes(4).toString("hex")}`);
+  process.exit(0);
+}
+
+if (args.includes("--bg")) {
+  if (existsSync(join(process.cwd(), ".untrusted"))) {
+    console.error(`Workspace not trusted. Run \`claude\` in ${process.cwd()} once and accept the trust prompt, then retry.`);
+    process.exit(1);
+  }
+  const wiring = {
+    settings: flag(args, "--settings"),
+    mcp: flag(args, "--mcp-config"),
+    rules: flag(args, "--append-system-prompt-file"),
+    permissionMode: flag(args, "--permission-mode"),
+  };
+  const resumeId = flag(args, "--resume");
+  let a;
+  if (resumeId) {
+    a = load().find((x) => x.sessionId === resumeId);
+    if (!a) {
+      console.error(`No conversation found with session ID: ${resumeId}`);
+      process.exit(1);
+    }
+    update(a.id, { state: "working", status: "busy", prompt: prompt(args), wiring });
+  } else {
+    a = {
+      id: randomBytes(4).toString("hex"),
+      sessionId: flag(args, "--session-id"),
+      name: flag(args, "--name"),
+      cwd: process.cwd(),
+      kind: "background",
+      startedAt: Date.now(),
+      state: "working",
+      status: "busy",
+      prompt: prompt(args),
+      firstPrompt: prompt(args),
+      wiring,
+    };
+    save([...load(), a]);
+  }
+  const child = spawn(process.execPath, [process.argv[1], "__run", a.id, resumeId ? "resume" : "start"], {
+    cwd: a.cwd,
+    detached: true,
+    stdio: "ignore",
+    env: process.env,
+  });
+  child.unref();
+  update(a.id, { runner: child.pid, pid: child.pid });
+  console.log(`Started background session ${a.id}`);
+  console.log(`  claude attach ${a.id}   claude logs ${a.id}   claude stop ${a.id}`);
+  process.exit(0);
+}
+
+console.error(`fake claude: unsupported arguments: ${args.join(" ")}`);
+process.exit(2);
+
+// ---------------------------------------------------------------- the scripted session
+
+async function runScenario(id, resumed) {
+  const a = load().find((x) => x.id === id);
+  const settings = JSON.parse(readFileSync(a.wiring.settings, "utf8"));
+  const hookUrl = settings.hooks?.PostToolUse?.[0]?.hooks?.[0]?.url;
+  const mcpUrl = JSON.parse(a.wiring.mcp).mcpServers.desk.url;
+  const scenario = /\[scenario:([^\]]+)\]/.exec(a.firstPrompt)?.[1] ?? "ask";
+  const transcript = join(DIR, `${id}.transcript.jsonl`);
+  const note = (o) => appendFileSync(transcript, JSON.stringify(o) + "\n");
+  const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+  const speed = Number(process.env.FAKE_CLAUDE_STEP_MS ?? 150);
+
+  const hook = async (event, extra = {}) => {
+    const res = await fetch(hookUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ session_id: a.sessionId, cwd: a.cwd, hook_event_name: event, transcript_path: transcript, ...extra }),
+    });
+    const text = await res.text();
+    const out = text ? JSON.parse(text) : {};
+    note({ hook: event, out });
+    log(id, `hook ${event} -> ${text.slice(0, 200)}`);
+    return out;
+  };
+
+  let rpc = 0;
+  const mcp = async (method, params) => {
+    const res = await fetch(mcpUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: ++rpc, method, params }),
+    });
+    const text = await res.text();
+    const body = text.startsWith("event:") || text.startsWith("data:") ? JSON.parse(text.split("\n").find((l) => l.startsWith("data:")).slice(5)) : JSON.parse(text);
+    return body;
+  };
+  const tool = async (name, input) => {
+    await mcp("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "fake-claude", version: "0" } });
+    const r = await mcp("tools/call", { name, arguments: input });
+    const out = r.result?.structuredContent ?? r.result?.content?.[0]?.text ?? r.error;
+    note({ tool: name, input, out, isError: !!r.result?.isError });
+    log(id, `tool ${name} ${r.result?.isError ? "ERROR " : ""}${JSON.stringify(out).slice(0, 200)}`);
+    await hook("PostToolUse", { tool_name: `mcp__desk__${name}`, tool_input: input, tool_response: out });
+    return { out, isError: !!r.result?.isError };
+  };
+  const edit = async (file) => {
+    const path = join(a.cwd, file);
+    appendFileSync(path, `\nEdited by the fake session at ${new Date().toISOString()}\n`);
+    await hook("PostToolUse", { tool_name: "Edit", tool_input: { file_path: path, old_string: "", new_string: "x" }, tool_response: { filePath: path } });
+  };
+  const bash = async (command) => hook("PostToolUse", { tool_name: "Bash", tool_input: { command, description: command }, tool_response: { stdout: "ok" } });
+  const stop = async () => {
+    for (let i = 0; i < 3; i++) {
+      const r = await hook("Stop", { stop_hook_active: i > 0, last_assistant_message: "done" });
+      if (r.decision !== "block") return { blocked: i > 0, reason: null };
+      note({ gate: r.reason });
+      // Act on the reason, as a model would.
+      if (/after picture/.test(r.reason) && scenario.startsWith("shots:")) {
+        await tool("desk_shot", { url: scenario.slice(6), when: "after", task: "Change the page" });
+        await tool("desk_finish", { summary: "Changed the page. Took the after picture.", tests: "pass" });
+      } else if (/without reporting/.test(r.reason)) {
+        await tool("desk_finish", { summary: "Finished after the desk reminded me to report.", tests: "none" });
+      } else if (/Message from the person/.test(r.reason)) {
+        await tool("desk_task", { task: "Follow up on the message", status: "started" });
+        await tool("desk_task", { task: "Follow up on the message", status: "done", files: ["README.md"] });
+        await tool("desk_finish", { summary: "Handled your message.", tests: "none" });
+      }
+    }
+    return { blocked: true };
+  };
+  const end = (state = "done") => update(id, { state, status: "idle", runner: undefined });
+
+  await hook("SessionStart", { source: resumed ? "resume" : "startup" });
+  if (resumed) {
+    note({ resumedWith: a.prompt });
+    await pause(speed);
+    if (scenario === "ask" || scenario === "slow") {
+      await tool("desk_task", { task: "Write the README section", status: "done", files: ["README.md"], checks_met: [1, 2] });
+      await tool("desk_finish", { summary: `Wrote the section, as you answered: ${a.prompt.split("\n")[0].slice(0, 80)}`, tests: "none" });
+    } else {
+      await tool("desk_task", { task: "Follow up on the message", status: "started" });
+      await edit("README.md");
+      await tool("desk_task", { task: "Follow up on the message", status: "done", files: ["README.md"] });
+      await tool("desk_finish", { summary: "Handled your message.", tests: "none" });
+    }
+    await stop();
+    end();
+    return;
+  }
+
+  const begin = await tool("desk_begin", {
+    goal: "Make the README explain the project in one paragraph.",
+    checks: ["The README has an intro paragraph", "The wording was chosen by the person"],
+    tasks: [{ title: scenario.startsWith("shots:") ? "Change the page" : "Write the README section", visible: scenario.startsWith("shots:") }],
+  });
+  note({ contextNotes: begin.out?.context_notes });
+  await pause(speed);
+
+  if (scenario === "permission") {
+    await tool("desk_task", { task: "Write the README section", status: "started", doing: "Running the build", approach: "It needs to run a shell command first." });
+    update(id, { state: "blocked", status: "waiting", waitingFor: "permission prompt" });
+    const r = await hook("PermissionRequest", { tool_name: "Bash", tool_input: { command: "npm run build", description: "Build the project" } });
+    note({ permission: r });
+    update(id, { state: "working", status: "busy", waitingFor: undefined });
+    await bash("npm run build");
+    await tool("desk_task", { task: "Write the README section", status: "done", files: ["README.md"] });
+    await tool("desk_finish", { summary: `Permission was ${r?.hookSpecificOutput?.decision?.behavior ?? "not answered"}.`, tests: "none" });
+    await stop();
+    end();
+    return;
+  }
+
+  if (scenario.startsWith("shots:")) {
+    const url = scenario.slice(6);
+    await tool("desk_shot", { url, when: "before", task: "Change the page" });
+    await tool("desk_task", { task: "Change the page", status: "started", doing: "Changing the page", approach: "Edits the HTML." });
+    await edit("index.html");
+    await tool("desk_task", { task: "Change the page", status: "done", files: ["index.html"] });
+    await tool("desk_finish", { summary: "Changed the page.", tests: "pass" });
+    await stop();
+    end();
+    return;
+  }
+
+  await tool("desk_task", {
+    task: "Write the README section",
+    status: "started",
+    doing: "Writing the README introduction",
+    approach: "It drafts one paragraph from the code and asks you to pick the tone.",
+  });
+  for (const f of ["README.md", "README.md"]) {
+    await pause(speed);
+    await edit(f);
+  }
+  await bash("ls");
+  await tool("desk_found", { title: "Typo in the licence file", fixed: false, goal: "Fix the typo in LICENSE.", description: "The year is written as 20226." });
+  await tool("desk_suggest", { title: "Add a contributing guide", goal: "Make it easy for others to help.", description: "A short CONTRIBUTING.md with how to run tests." });
+
+  if (scenario === "slow") {
+    for (let i = 0; i < 400; i++) {
+      await pause(250);
+      await bash(`echo step ${i}`);
+    }
+  }
+
+  if (scenario === "finish") {
+    await tool("desk_task", { task: "Write the README section", status: "done", files: ["README.md"] });
+    await tool("desk_finish", { summary: "Wrote the intro paragraph.", tests: "none" });
+    await stop();
+    end();
+    return;
+  }
+
+  if (scenario === "skip-finish") {
+    await tool("desk_task", { task: "Write the README section", status: "done", files: ["README.md"] });
+    await stop();
+    end();
+    return;
+  }
+
+  await tool("desk_ask", {
+    question: "Formal or friendly tone for the README?",
+    context: "The code comments are informal, but the project is used by companies.",
+    options: [
+      { title: "Friendly", consequence: "Matches the code comments." },
+      { title: "Formal", consequence: "Reads better for companies." },
+    ],
+    recommended: "Friendly",
+    task: "Write the README section",
+  });
+  await stop();
+  end();
+}

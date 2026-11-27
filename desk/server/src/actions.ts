@@ -33,6 +33,12 @@ export function titleFromTask(task: string): string {
 export class DeskActions {
   /** Desk session ids whose `claude --resume` is in flight, so we never resume twice at once. */
   private resuming = new Set<string>();
+  /** Desk session ids whose `claude --bg` launch is in flight. */
+  private launching = new Set<string>();
+
+  isLaunching(id: string): boolean {
+    return this.launching.has(id);
+  }
 
   constructor(
     private readonly repo: DeskRepo,
@@ -65,7 +71,7 @@ export class DeskActions {
     return { mcpServers: { desk: { type: "http", url: `${SERVER_URL}/mcp/${sessionToken(deskId)}` } } };
   }
 
-  private wiring(s: SessionRow) {
+  wiringFor(s: SessionRow) {
     return {
       settingsPath: this.writeSettings(s.id, s.place),
       mcpConfig: this.mcpConfig(s.id),
@@ -116,6 +122,7 @@ export class DeskActions {
 
   private async launch(session: SessionRow) {
     const cwd = session.cwd!;
+    this.launching.add(session.id);
     try {
       const r = await this.claude.startBg({
         cwd,
@@ -123,7 +130,7 @@ export class DeskActions {
         sessionId: session.claudeSessionId!,
         name: session.title,
         model: this.config.model || undefined,
-        ...this.wiring(session),
+        ...this.wiringFor(session),
       });
       this.live.update(session.id, (l) => {
         l.launchError = undefined;
@@ -147,6 +154,8 @@ export class DeskActions {
         l.launchError = { kind: "failed", text: `Could not start: ${e.message}` };
         l.stateAt = new Date().toISOString();
       });
+    } finally {
+      this.launching.delete(session.id);
     }
   }
 
@@ -183,7 +192,7 @@ export class DeskActions {
     this.resuming.add(s.id);
     try {
       const text = pending.map((m) => m.text).join("\n\n");
-      const r = await this.claude.resumeBg(s.claudeSessionId, text, { cwd: s.cwd!, ...this.wiring(s) });
+      const r = await this.claude.resumeBg(s.claudeSessionId, text, { cwd: s.cwd!, ...this.wiringFor(s) });
       await this.repo.markDelivered(pending.map((m) => m.id), "delivered with claude --resume");
       const patch: any = { deskState: null };
       if (r.newSessionId && r.newSessionId !== s.claudeSessionId) patch.claudeSessionId = r.newSessionId;

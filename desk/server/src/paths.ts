@@ -12,7 +12,7 @@ export const DB_PATH = join(DATA_DIR, "native.db");
 export const SHOTS_DIR = join(DATA_DIR, "shots");
 export const BACKUPS_DIR = join(DATA_DIR, "backups");
 export const PID_FILE = join(DATA_DIR, "desk-server.pid");
-export const PROJECTS_DIR = join(ROOT, "projects");
+export const PROJECTS_DIR = process.env.DESK_PROJECTS_DIR ? resolve(process.env.DESK_PROJECTS_DIR) : join(ROOT, "projects");
 export const AGENT_DIR = join(ROOT, "desk", "agent");
 export const ENGINE_DIR = join(ROOT, "vendor", "native");
 

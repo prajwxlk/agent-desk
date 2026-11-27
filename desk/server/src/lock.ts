@@ -17,17 +17,22 @@ function alive(pid: number): boolean {
   }
 }
 
+const heldHere = new Set<string>();
+
 export function acquireLock(file: string): () => void {
+  if (heldHere.has(file)) throw new LockError(`This process already runs a desk server on this database. The engine allows only one writer per database file. Lock: ${file}`);
   mkdirSync(dirname(file), { recursive: true });
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const fd = openSync(file, "wx");
       writeSync(fd, `${process.pid}\n`);
       closeSync(fd);
+      heldHere.add(file);
       let released = false;
       const release = () => {
         if (released) return;
         released = true;
+        heldHere.delete(file);
         try {
           if (existsSync(file) && Number(readFileSync(file, "utf8").trim()) === process.pid) unlinkSync(file);
         } catch {}

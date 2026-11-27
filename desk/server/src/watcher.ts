@@ -61,7 +61,19 @@ export class SessionWatcher {
     const agents = await this.claude.list(true);
     for (const s of sessions) {
       const a = SessionWatcher.match(s, agents);
-      if (!a) continue;
+      if (!a) {
+        // Claude Code has no such session and the desk never saw it start (for
+        // example after a desk restart, when a launch had failed): say so.
+        const l = this.live.peek(s.id);
+        const age = Date.now() - Date.parse(s.createdAt);
+        if (!s.shortId && !s.finishedAt && age > 5_000 && !this.actions.isLaunching(s.id) && !l?.launchError && !l?.cli && !l?.activity.length) {
+          this.live.update(s.id, (x) => {
+            x.launchError = { kind: "failed", text: "This session did not start. Try again." };
+            x.stateAt = new Date().toISOString();
+          });
+        }
+        continue;
+      }
       const prev = this.live.peek(s.id)?.cli;
       const state = (a.state as CliState | undefined) ?? (a.status === "busy" ? "working" : a.status === "waiting" ? "blocked" : prev?.state);
       const changed = prev?.state !== state || prev?.status !== a.status || prev?.waitingFor !== a.waitingFor;
