@@ -223,6 +223,9 @@ export class DeskActions {
     const open = (await this.repo.listQuestions(s.id)).filter((q) => q.open);
     const q = input.questionId ? open.find((x) => x.id === input.questionId) : open[0];
     if (!q) throw new ActionError("This question was already answered.", 409);
+    // Queue the answer before resolving the question, so a Stop hook arriving in
+    // between always sees either the open question or the pending answer.
+    if (!s.sample) await this.repo.queueMessage(s.id, `The person answered your question "${q.question}": ${answer}\n\nCarry on from here.`);
     const decision = await this.repo.answerQuestion(q.id, answer);
     if (q.changeId) {
       const item = await this.repo.getItem(q.changeId);
@@ -230,10 +233,7 @@ export class DeskActions {
     }
     if (s.lifecycle === "blocked" || s.sample)
       await this.repo.updateSession(s.id, { lifecycle: "in_progress", sampleState: s.sample ? "working" : undefined }, "the open question was answered");
-    if (!s.sample) {
-      await this.repo.queueMessage(s.id, `The person answered your question "${q.question}": ${answer}\n\nCarry on from here.`);
-      await this.deliverPending(s.id);
-    }
+    if (!s.sample) await this.deliverPending(s.id);
     this.live.update(s.id, (l) => (l.stateAt = new Date().toISOString()));
     return decision;
   }

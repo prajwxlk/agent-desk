@@ -340,6 +340,9 @@ export type ItemPatch = Partial<Omit<CreateItemInput, "sessionId" | "origin">> &
 export class DeskRepo {
   private graph?: Graph;
   private loading?: Promise<Graph>;
+  private loadingGen = -1;
+  /** Bumped by every write. A load that began before a write never becomes the cache. */
+  private gen = 0;
   private deskRootId?: string;
   private contextRootId?: string;
   /** Called after every write, so the server can push updates. */
@@ -397,13 +400,15 @@ export class DeskRepo {
   }
 
   invalidate() {
+    this.gen++;
     this.graph = undefined;
   }
 
   private async load(): Promise<Graph> {
     if (this.graph) return this.graph;
-    if (this.loading) return this.loading;
-    this.loading = (async () => {
+    if (this.loading && this.loadingGen === this.gen) return this.loading;
+    const gen = this.gen;
+    const p = (async () => {
       const g = new Graph();
       const recs = await this.sqlAll(
         `SELECT r.id, r.type, r.kind, r.name, substr(coalesce(r.body, ''), 1, 20000) AS body, r.summary, r.lifecycle,
@@ -452,13 +457,17 @@ export class DeskRepo {
         if (!g.recs.has(l.source_id) || !g.recs.has(l.target_id)) continue;
         g.add({ source: l.source_id, target: l.target_id, rel: l.relationship, note: l.note });
       }
-      this.graph = g;
+      // Engine calls run one at a time, so a load that started after the last
+      // write has seen it. Cache only such a load.
+      if (this.gen === gen) this.graph = g;
       return g;
     })();
+    this.loading = p;
+    this.loadingGen = gen;
     try {
-      return await this.loading;
+      return await p;
     } finally {
-      this.loading = undefined;
+      if (this.loading === p) this.loading = undefined;
     }
   }
 

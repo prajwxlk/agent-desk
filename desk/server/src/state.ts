@@ -409,10 +409,24 @@ export class DeskView {
       : [...latestDone, ...shotEvents].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 3);
 
     const needsYou = allCards.filter((c) => c.column === "needs").map((c) => c.id);
+    const changes = asked.map((i) => toItemDTO(i, openQs));
+    // Files the hooks saw edited that no task reported: the session forgot to report.
+    const reported = new Set(items.flatMap((i) => i.files.map((f) => f.replace(/^\.\//, ""))));
+    const unreported = [...(live?.filesTouched ?? [])].filter((f) => !reported.has(f) && ![...reported].some((r) => f.endsWith(`/${r}`) || r.endsWith(`/${f}`)));
+    if (unreported.length)
+      changes.push({
+        id: `unreported-${s.id}`,
+        title: "Edits not reported",
+        origin: "asked",
+        status: "todo",
+        note: `${unreported.length} file${unreported.length === 1 ? "" : "s"}`,
+        files: unreported,
+        updatedAt: new Date().toISOString(),
+      });
     return {
       card,
       goal: goal ? { id: goal.id, sentence: goal.sentence, checks: goal.checks } : undefined,
-      changes: asked.map((i) => toItemDTO(i, openQs)),
+      changes,
       found: items.filter((i) => i.origin === "found").map((i) => toItemDTO(i, openQs)),
       suggested: items.filter((i) => i.origin === "suggested").map((i) => toItemDTO(i, openQs)),
       shots: shots.map(toShotDTO),
@@ -423,7 +437,7 @@ export class DeskView {
       working:
         card.state === "working" || card.state === "starting"
           ? {
-              doing: nowItem?.doing ?? nowItem?.title ?? (s.sample ? s.title : "Getting started"),
+              doing: nowItem?.doing ?? nowItem?.title ?? (s.sample ? s.title : items.length ? "Between tasks" : "Planning the work"),
               approach: nowItem?.approach ?? "",
               activity: activity[0] ?? null,
               latest,

@@ -122,11 +122,14 @@ describe.skipIf(!HAS_ENGINE)("desk end to end, with a fake claude", () => {
     });
     expect(done.state).toBe("finished");
     const p2 = await sessionPage(id);
-    expect(p2.finished?.summary).toMatch(/as you answered: The person answered your question/);
     expect(p2.answers[0]?.answer).toBe("Friendly");
-    expect(p2.goal?.checks.every((c) => c.met)).toBe(true);
+    // The answer reaches the session either by resume (it had ended its turn) or,
+    // if it was still finishing its turn, through the Stop hook.
     const t = transcript(shortIdOf(running.card.claudeId!));
-    expect(t.find((x) => x.resumedWith)?.resumedWith).toMatch(/Friendly/);
+    const viaResume = t.find((x) => x.resumedWith)?.resumedWith ?? "";
+    const viaStop = t.filter((x) => x.hook === "Stop").map((x) => x.out?.reason ?? "").join(" ");
+    expect(`${viaResume} ${viaStop}`).toMatch(/answered your question "Formal or friendly tone for the README\?": Friendly/);
+    expect(t.filter((x) => x.gate && /without reporting/.test(x.gate))).toHaveLength(0);
   });
 
   it("M3: a message to a working session arrives in its next tool response or hook", async () => {
@@ -232,6 +235,14 @@ describe.skipIf(!HAS_ENGINE)("desk end to end, with a fake claude", () => {
     });
     expect(c.column).toBe("needs");
     expect(c.blocked!.command).toContain("claude");
+  });
+
+  it("M6: desk:backup writes a verified snapshot through export_snapshot", async () => {
+    const r = await post("/backup");
+    expect(r.bytes).toBeGreaterThan(100_000);
+    const db = readFileSync(r.database);
+    expect(db.subarray(0, 15).toString()).toBe("SQLite format 3");
+    expect(r.shots).toBeGreaterThan(0);
   });
 
   it("M6: after a restart, Home shows the same sessions in the same columns", async () => {

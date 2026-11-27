@@ -41,6 +41,7 @@ export function apiRouter(deps: {
   permissions: PermissionBroker;
   engineReady: () => boolean;
   version: () => Record<string, unknown>;
+  backup: () => Promise<unknown>;
 }) {
   const { repo, view, actions, hub } = deps;
   const r = express.Router();
@@ -162,8 +163,10 @@ export function apiRouter(deps: {
     res.status(201).json(p);
   }));
 
-  // ---------------------------------------------------------------- stream and dev
+  // ---------------------------------------------------------------- stream, backup and dev
   r.get("/stream", (_req, res) => hub.attach(res));
+
+  r.post("/backup", wrap(async (_req, res) => res.json(await deps.backup())));
 
   r.post("/dev/seed", wrap(async (req, res) => {
     const lines: string[] = [];

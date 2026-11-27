@@ -4,6 +4,7 @@
  */
 import express from "express";
 import { DeskActions } from "./actions.ts";
+import { backup } from "./backup.ts";
 import { apiRouter } from "./api.ts";
 import { RealClaude, type ClaudeCli } from "./claude.ts";
 import { loadConfig } from "./config.ts";
@@ -93,6 +94,7 @@ export async function startDeskServer(opts: DeskServerOptions = {}) {
         hub,
         permissions,
         engineReady: () => engine.ready,
+        backup: () => backup(engine),
         version: () => ({ engineCommit: pin.commit.slice(0, 12), surface: pin.surface, watcher: watcher?.lastError ? `failing: ${watcher.lastError}` : "ok" }),
       }),
     );
