@@ -29,7 +29,7 @@ export interface EngineClient {
   /** Call one executor operation and return its structured result. */
   exec<T = any>(executor: string, operation: string, args: Record<string, unknown>): Promise<T>;
   /** Call a tool by its advertised name. */
-  call<T = any>(tool: string, args: Record<string, unknown>): Promise<T>;
+  call<T = any>(tool: string, args: Record<string, unknown> | (() => Record<string, unknown>)): Promise<T>;
   readonly surface: EngineSurface;
   readonly ready: boolean;
 }
@@ -54,6 +54,8 @@ export class NativeEngine extends EventEmitter implements EngineClient {
   private readyPromise?: Promise<void>;
   private _ready = false;
   private stderrTail: string[] = [];
+  runKey?: string;
+  engineInfo?: unknown;
 
   constructor(private readonly opts: EngineOptions) {
     super();
@@ -104,6 +106,16 @@ export class NativeEngine extends EventEmitter implements EngineClient {
     await client.connect(transport);
     this.client = client;
     this.transport = transport;
+    if (this.opts.surface !== "legacy") {
+      // One run per engine process: every later call carries this run_key so
+      // the desk's writes stay grouped and inspectable in Native.
+      const boot = unwrapToolResult<any>(
+        "bootstrap",
+        await client.callTool({ name: "bootstrap", arguments: { format: "json" } }, undefined, { timeout: 60_000 }),
+      );
+      this.runKey = boot?.run?.run_key;
+      this.engineInfo = boot?.engine;
+    }
     this._ready = true;
     this.restartDelayMs = 500;
     this.log(`engine started (pid ${transport.pid ?? "?"}, surface ${this.opts.surface})`);
@@ -143,13 +155,13 @@ export class NativeEngine extends EventEmitter implements EngineClient {
     this.transport = undefined;
   }
 
-  call<T = any>(tool: string, args: Record<string, unknown>): Promise<T> {
+  call<T = any>(tool: string, args: Record<string, unknown> | (() => Record<string, unknown>)): Promise<T> {
     const run = async () => {
       if (!this._ready) await this.readyPromise;
       const client = this.client;
       if (!client) throw new EngineError("Native engine is not running", tool);
       const result = await client.callTool(
-        { name: tool, arguments: args },
+        { name: tool, arguments: typeof args === "function" ? args() : args },
         undefined,
         { timeout: this.opts.callTimeoutMs ?? 60_000 },
       );
@@ -163,7 +175,11 @@ export class NativeEngine extends EventEmitter implements EngineClient {
 
   exec<T = any>(executor: string, operation: string, args: Record<string, unknown>): Promise<T> {
     if (this.opts.surface === "legacy") return this.call<T>(operation, args);
-    return this.call<T>(executor, { operation, arguments: args });
+    return this.call<T>(executor, () => {
+      const envelope: Record<string, unknown> = { operation, arguments: args, format: "json" };
+      if (this.runKey) envelope.run_key = this.runKey;
+      return envelope;
+    });
   }
 }
 

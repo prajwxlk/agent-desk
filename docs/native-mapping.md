@@ -1,0 +1,204 @@
+# How the desk stores things in Native
+
+Written in M0 against the engine at `c4edccfba9c9` (schema 94), on the `executor` tool surface.
+Every row below was created with `records_write.create_record`, read back with `sql_read.query_sql`,
+and read again after an engine restart. The example rows are copied from that run
+(`desk/server/src/cli/m0-sample.ts`, scratch database).
+
+Only `desk/server/src/native/repo.ts` knows these type and kind names.
+
+## Summary
+
+| On the page | Type / kind | Governed? | Home (placement) | Links |
+| --- | --- | --- | --- | --- |
+| Desk root | `Collection` / `folder` | yes | `native:root` | |
+| Context (notes for everything) | `Collection` / `folder` | yes | desk root | |
+| Project | `Collection` / `folder` | yes | desk root | |
+| Session | `WorkItem` / `epic` | yes | its project | |
+| Goal | `Outcome` / `milestone` | yes | its project | goal `relates_to` session |
+| Change (asked, found or suggested) | `WorkItem` / `task` | yes | its project | change `part_of` session |
+| Parked or suggested item | `WorkItem` / `task`, lifecycle `open` | yes | its project | item `part_of` session; a session started from it `derived_from` the item |
+| Open question | `Annotation` / `comment`, lifecycle `open` | yes | Unfiled (comments follow their bearer) | question `part_of` session |
+| Your answer | `Resolution` / `decision` | yes | its project | decision `relates_to` question, session and the change it unblocks |
+| Message to a working session | `Annotation` / `comment`, lifecycle `open` until delivered | yes | Unfiled | message `part_of` session |
+| Before and after | `Document` / `before-after` | **no** (honest new kind) | its project | pair `part_of` change |
+| Context note | `Document` / `note` | yes | Context folder, its project, or its project plus a link to one session | note `relates_to` session for session scope |
+| Activity line, live session state | not stored | | | |
+
+All desk-owned facets are namespaced `desk.*`. Every desk record carries `desk.role`, so the desk's own records can be told apart from anything else a person keeps in the same database.
+
+## Where the engine disagreed with the plan
+
+1. **Session is `WorkItem/epic`, not a new kind `agent-session`.** A kind the engine does not govern is stored but *quarantined*, and a quarantined kind cannot carry a lifecycle: `create_record` refuses with "lifecycle is not governed for WorkItem:agent-session". `epic` is governed and its definition fits honestly: "A work item whose achievement is entailed by completion of its constituent child work." A desk session is done when its planned tasks are. `desk.role = session` marks it as a desk session.
+2. **Goal is `Outcome/milestone`, not `Outcome/goal`.** `goal` is not governed. The governed Outcome kinds are `impact`, `milestone` and `target`. `milestone` is "An outcome intended to become true once and remain durably true thereafter", which is what a session goal is.
+3. **Open question is `Annotation/comment`.** Neither `Message/question` nor `Annotation/question` is governed. A `Message` also needs a Conversation, a fixed audience and an `expectation` facet. A comment is governed, attaches to exactly one bearer through one `part_of` link, starts `open`, and is resolved with `lifecycle: "resolved"` plus a `summary`. That makes "unanswered" a plain query: comments on the session with `desk.role = question` and `lifecycle = 'open'`.
+4. **There is no "parked" lifecycle value.** The governed work-status values are `open` (available, not started), `in_progress`, `blocked`, `completed` and `closed` (ended without completion). Parked and suggested items are `open`; `desk.origin` says which. A dropped item is `closed`.
+5. **Facet values cannot be booleans.** Only strings, numbers, objects (which need a declared shape) or `{value, vocab_ref}`. Flags are stored as the strings `"true"` and `"false"`; lists (files touched) as JSON text.
+6. **Deleting needs a plan.** `records_delete.delete_record` is plan-required on this engine. The desk never deletes: it archives (`records_lifecycle.archive_record`) or closes.
+
+## Lifecycle values the desk uses
+
+| Record | Not started | In progress | Waiting | Done | Given up |
+| --- | --- | --- | --- | --- | --- |
+| Session (`epic`) | | `in_progress` | `blocked` while a question is open | `completed` after `desk_finish` | `closed` when you close it from the desk |
+| Change (`task`) | `open` | `in_progress` | `blocked` while it waits on your answer | `completed` | `closed` |
+| Parked or suggested item | `open` | `in_progress` once started | | `completed` | `closed` |
+| Question (`comment`) | | | `open` | `resolved`, `summary` = your answer | |
+
+## Done-when checks
+
+Stored in the goal's body as a Markdown task list, under the one-sentence goal. One record, readable anywhere, and the desk rewrites it with one `body_set` when a check is met:
+
+```text
+Make the three plans comparable at a glance, so a visitor can pick one without scrolling.
+
+- [x] Plans sit side by side and share the same rows
+- [x] The recommended plan is marked
+- [ ] The toggle works and remembers the choice
+- [ ] The page reads well at phone width
+```
+
+Child records were the alternative. They would make each check linkable, but nothing links to a single check, and four extra records per session buy nothing the page shows.
+
+## Fields per record
+
+### Desk root and Context folder
+
+`Collection/folder` named "Agent desk", home `native:root`, `desk.role = desk-root`. Inside it, a folder "Context" with `desk.role = context-root` holds notes that apply to everything.
+
+### Project
+
+`Collection/folder`, home = desk root.
+
+| Field | Holds |
+| --- | --- |
+| `name` | Project name |
+| `desk.role` | `project` |
+| `desk.path` | Absolute path on disk |
+| `desk.source` | `created`, `cloned` or `linked` |
+
+```json
+{"id":"6356c886-306b-4918-b649-e575ea628e88","type":"Collection","kind":"folder","name":"RankHive","lifecycle":null,"home_id":"f880d6a2-5919-46f3-8074-062d6645a36a","facets":"desk.path=/Users/me/agent-desk/projects/rankhive | desk.role=project"}
+```
+
+### Session
+
+`WorkItem/epic`, home = its project.
+
+| Field | Holds |
+| --- | --- |
+| `name` | Title |
+| `lifecycle` | See the table above |
+| `desk.role` | `session` |
+| `desk.claude_session_id` | Claude Code's session id (a UUID the desk chooses and passes with `--session-id`) |
+| `desk.short_id` | The short id `claude --bg` prints, used by `claude stop`, `logs`, `attach` |
+| `desk.cwd` | Working folder the session was started in |
+| `desk.place` | `here`, `worktree` or `cloud` |
+| `desk.task` | The task text it was started with |
+| `desk.finished_at`, `desk.summary`, `desk.pr_url`, `desk.tests` | Set by `desk_finish` |
+| `desk.cloud_url` | Cloud sessions only |
+
+```json
+{"id":"89eaf131-326b-479d-9449-1d4a2583a14f","type":"WorkItem","kind":"epic","name":"Rebuild the pricing page","lifecycle":"in_progress","home_id":"6356c886-306b-4918-b649-e575ea628e88","facets":"desk.claude_session_id=1f0e2c9a-6d0b-4c11-9f39-2a77c1d4e8b5 | desk.cwd=/Users/me/agent-desk/projects/rankhive | desk.place=worktree | desk.role=session | desk.short_id=7c5dcf5d"}
+```
+
+### Goal
+
+`Outcome/milestone`, home = its project, body = sentence plus checklist, link `relates_to` → session, `desk.role = goal`.
+
+```json
+{"id":"462104fe-f2f7-46ca-b971-a4008900cf3b","type":"Outcome","kind":"milestone","name":"Make the three plans comparable at a glance","lifecycle":null,"home_id":"6356c886-306b-4918-b649-e575ea628e88","facets":"desk.role=goal"}
+```
+
+### Change, found item, suggestion
+
+`WorkItem/task`, home = its project, link `part_of` → session. One list, filtered by `desk.origin`.
+
+| Field | Holds |
+| --- | --- |
+| `name` | Title |
+| `summary` | Goal (found and suggested items, for the hover card) |
+| `body` | Description |
+| `lifecycle` | `open`, `in_progress`, `blocked`, `completed`, `closed` |
+| `desk.origin` | `asked`, `found` or `suggested` |
+| `desk.position` | Order in the plan (number) |
+| `desk.files` | Files touched, JSON list |
+| `desk.note` | Short note shown on the row |
+| `desk.doing`, `desk.approach` | Plain-words headline and approach for the Working state |
+| `desk.visible` | `"false"` when the change has nothing to capture |
+| `desk.fixed`, `desk.found`, `desk.did` | Found items: whether it was fixed, what was found, what was done |
+| `desk.started_session` | Id of a session started from this item |
+
+```json
+{"id":"d7016df4-2703-4efc-aeb1-433ee8179bbb","type":"WorkItem","kind":"task","name":"Plan cards side by side","lifecycle":"completed","home_id":"6356c886-306b-4918-b649-e575ea628e88","facets":"desk.files=[\"src/pricing/PlanCard.tsx\",\"src/pricing/plans.ts\",\"src/pricing/Pricing.tsx\"] | desk.origin=asked | desk.position=1 | desk.visible=true"}
+{"id":"cfa2eceb-a9a4-49c8-9cf1-b780a488e943","type":"WorkItem","kind":"task","name":"Old plan names in the FAQ","lifecycle":"open","home_id":"6356c886-306b-4918-b649-e575ea628e88","facets":"desk.fixed=false | desk.origin=found"}
+```
+
+### Open question
+
+`Annotation/comment`, one `part_of` link → session, `lifecycle = open`. The body is the readable question; `desk.question` holds the exact structure the page renders.
+
+| Field | Holds |
+| --- | --- |
+| `name` | The question |
+| `body` | Question, context, numbered options with consequences, the recommended one marked |
+| `desk.role` | `question` |
+| `desk.question` | JSON: `{question, context, options: [{title, consequence, recommended}]}` |
+| `desk.change_id` | The change it blocks, if any |
+| `lifecycle`, `summary` | `open`; on answer `resolved` with the answer as `summary` |
+
+```json
+{"id":"071eb484-9353-4ce1-9a6d-f42c0754b0b7","type":"Annotation","kind":"comment","name":"Show annual prices by default?","lifecycle":"resolved","home_id":"native:unfiled","facets":"desk.question={\"question\":\"Show annual prices by default?\",\"options\":[{\"title\":\"Default to annual\",\"consequence\":\"Shows the lower number first.\",\"recommended\":true}]} | desk.role=question"}
+```
+
+### Your answer
+
+`Resolution/decision`, home = its project, `desk.role = answer`, body "Asked: … / Answer: …", links `relates_to` → question, session and the change it unblocks. `desk_begin` returns a project's decisions to every later session.
+
+```json
+{"id":"f0051d70-0a3c-440b-aa56-7b1c6ffbb435","type":"Resolution","kind":"decision","name":"Show annual prices by default","lifecycle":null,"home_id":"6356c886-306b-4918-b649-e575ea628e88","facets":"desk.role=answer"}
+```
+
+### Message to a working session
+
+`Annotation/comment` on the session, `desk.role = message`, `lifecycle = open` until it is delivered in a desk tool response (or with `--resume`), then `resolved` with summary `delivered`. Stored, so a message survives a desk restart.
+
+### Before and after
+
+`Document/before-after`, home = its project, link `part_of` → change. The images live in `data/shots/`; `attach_from_url` only fetches public addresses, so local images cannot be attached. `Document/attachment` would need the bytes in Native's blob store.
+
+| Field | Holds |
+| --- | --- |
+| `name` | Label ("Plan cards") |
+| `desk.url` | Page captured |
+| `desk.before_path`, `desk.before_sha256`, `desk.before_at` | Before image, relative to the workspace |
+| `desk.after_path`, `desk.after_sha256`, `desk.after_at` | After image |
+| `desk.reviewed` | `looks-right` or `change-asked` |
+
+```json
+{"id":"e0b3bc18-9c00-469b-9951-f0f5060eec7f","type":"Document","kind":"before-after","name":"Plan cards","lifecycle":null,"home_id":"6356c886-306b-4918-b649-e575ea628e88","facets":"desk.after_at=2026-11-28T09:31:00Z | desk.after_path=data/shots/9ab1.png | desk.after_sha256=9ab1e4… | desk.before_at=2026-11-28T09:12:00Z | desk.before_path=data/shots/2f6c.png | desk.before_sha256=2f6c0d… | desk.url=http://localhost:3000/pricing"}
+```
+
+### Context note
+
+`Document/note`, `desk.role = context`, `desk.scope` = `all`, `project` or `session`. Home: the Context folder (all), the project folder (project), or the project folder plus a `relates_to` link to the session (session).
+
+```json
+{"id":"db92406e-88e0-4a96-889a-5337c94fd1b8","type":"Document","kind":"note","name":"Pricing notes","lifecycle":null,"home_id":"6356c886-306b-4918-b649-e575ea628e88","facets":"desk.role=context | desk.scope=project"}
+```
+
+## Links from the example run
+
+```text
+question     part_of     session
+parked item  part_of     session
+change       part_of     session
+before-after part_of     change
+goal         relates_to  session
+decision     relates_to  question
+decision     relates_to  session
+```
+
+## How reads work
+
+The desk reads with `sql_read.query_sql` over the logical relations `records`, `facet_values` and `links`: one query for every session card, a few for a session page. Writes go through `records_write.create_record` / `update_record` and `records_lifecycle.archive_record`. Every call carries the `run_key` the engine's `bootstrap` returned, so one desk server process is one inspectable run in Native.
