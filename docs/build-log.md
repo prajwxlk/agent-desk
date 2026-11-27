@@ -136,7 +136,7 @@ Messages to a working session are kept in Native until delivered, then delivered
 
 **Built.** Recovery after a restart (state comes back from Native and `claude agents --json`; a session that never started is marked so, with Try again), `npm run desk:backup` (verified `export_snapshot` plus screenshots), the README, unit tests and end-to-end tests against the fake `claude`.
 
-**Checks.** `npm test`: 19 tests pass, three runs in a row. Killing the desk server mid-session and restarting shows the same sessions in the same columns. `npm run desk:backup` wrote and verified a 7 MB snapshot. `npm run desk` starts everything and Ctrl+C stops all three and removes the lock. `npm run desk:setup` runs clean.
+**Checks.** `npm test`: 20 tests pass (19 passed three runs in a row before the last one was added). Killing the desk server mid-session and restarting shows the same sessions in the same columns. `npm run desk:backup` wrote and verified a 7 MB snapshot. `npm run desk` starts everything and Ctrl+C stops all three and removes the lock. `npm run desk:setup` runs clean.
 
 **Bugs the tests caught.** The desk graph cache could keep a load that began before a write, so the stop gate read a stale question list and sent a session back right after it asked something. Answering resolved the question before queueing the answer for the session, which left a window where the stop gate saw neither. Both fixed.
 

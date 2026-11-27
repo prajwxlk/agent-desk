@@ -20,5 +20,5 @@ Read `PLAN.md` first. It is the spec. `README.md` says how to run things.
 
 ## Checks
 
-- `npm test` runs the server tests against a fake engine and a fake `claude`.
+- `npm test` runs unit tests and end-to-end tests: the real desk server and Native engine on a throwaway database, with a fake `claude` (`desk/server/test/fake-claude.mjs`). It needs the engine built.
 - `npm run typecheck` type-checks both packages.

@@ -132,6 +132,23 @@ describe.skipIf(!HAS_ENGINE)("desk end to end, with a fake claude", () => {
     expect(t.filter((x) => x.gate && /without reporting/.test(x.gate))).toHaveLength(0);
   });
 
+  it("M3: Ask for a change reopens a finished session, and Close takes it off Home", async () => {
+    const { id } = await post("/sessions", { task: "Quick one. [scenario:finish]", projectId, place: "worktree" });
+    await until("Ready to review", async () => (await card(id))?.column === "review");
+    const s = await sessionPage(id);
+    const short = shortIdOf(s.card.claudeId!);
+    await until("the turn to end", async () => JSON.parse(readFileSync(join(FAKE_DIR, "agents.json"), "utf8")).find((a: any) => a.id === short)?.state === "done");
+    await post(`/sessions/${id}/change`, { text: "Make it shorter." });
+    expect((await sessionPage(id)).card.state).not.toBe("finished");
+    await until("the change to be done", async () => {
+      const t = transcript(short);
+      return t.some((x) => /asks for a change: Make it shorter/.test(x.resumedWith ?? "")) && (await card(id))?.column === "review";
+    });
+    expect((await sessionPage(id)).finished?.summary).toBe("Handled your message.");
+    await post(`/sessions/${id}/close`);
+    expect(await card(id)).toBeUndefined();
+  });
+
   it("M3: a message to a working session arrives in its next tool response or hook", async () => {
     const { id } = await post("/sessions", { task: "Keep busy. [scenario:slow]", projectId, place: "here" });
     await until("working", async () => (await card(id))?.state === "working" && (await sessionPage(id)).changes.length > 0);
