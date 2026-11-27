@@ -1,0 +1,145 @@
+/**
+ * The desk server: one long-lived process that owns the Native engine, talks to
+ * Claude Code, and serves the UI. Binds to 127.0.0.1 only.
+ */
+import express from "express";
+import { DeskActions } from "./actions.ts";
+import { apiRouter } from "./api.ts";
+import { RealClaude, type ClaudeCli } from "./claude.ts";
+import { loadConfig } from "./config.ts";
+import { NativeEngine, type EngineClient } from "./engine.ts";
+import { EventHub } from "./events.ts";
+import { hooksRouter } from "./hooks.ts";
+import { acquireLock, LockError } from "./lock.ts";
+import { DeskTools, mcpRouter } from "./mcp.ts";
+import { DeskRepo, type SessionRow } from "./native/repo.ts";
+import { DB_PATH, PID_FILE, SERVER_HOST, SERVER_PORT, engineBinary, enginePin } from "./paths.ts";
+import { PermissionBroker } from "./permissions.ts";
+import { PlaywrightShots, type ShotService } from "./shots.ts";
+import { DeskView, LiveStore } from "./state.ts";
+import { SessionWatcher } from "./watcher.ts";
+
+const log = (s: string) => console.log(`${new Date().toISOString().slice(11, 19)} ${s}`);
+
+export interface DeskServerOptions {
+  engine?: EngineClient;
+  claude?: ClaudeCli;
+  shots?: ShotService | null;
+  port?: number;
+  lockFile?: string;
+  watch?: boolean;
+}
+
+export async function startDeskServer(opts: DeskServerOptions = {}) {
+  const release = acquireLock(opts.lockFile ?? PID_FILE);
+  const pin = enginePin();
+  const config = loadConfig();
+  const engine =
+    opts.engine ??
+    new NativeEngine({ binary: engineBinary(), dbPath: DB_PATH, surface: pin.surface, log: (l) => log(`[engine] ${l}`) });
+  const claude = opts.claude ?? new RealClaude();
+  const shots = opts.shots === undefined ? new PlaywrightShots() : opts.shots;
+  let server: import("node:http").Server | undefined;
+  let watcher: SessionWatcher | undefined;
+  const hub = new EventHub();
+  const live = new LiveStore();
+  const permissions = new PermissionBroker(live, (id) => hub.changed({ type: "session", sessionId: id }));
+
+  const shutdown = async () => {
+    watcher?.stop();
+    permissions.cancelAll();
+    hub.close();
+    await new Promise<void>((res) => (server ? server.close(() => res()) : res()));
+    server?.closeAllConnections?.();
+    await shots?.close().catch(() => {});
+    await engine.stop().catch(() => {});
+    release();
+  };
+
+  try {
+    await engine.start();
+    const repo = new DeskRepo(engine);
+    await repo.ensureRoots();
+    const view = new DeskView(repo, live);
+    const actions = new DeskActions(repo, claude, live, config, log);
+
+    const notify = (sessionId?: string) => {
+      hub.changed({ type: "sessions" });
+      if (sessionId) hub.changed({ type: "session", sessionId });
+    };
+    repo.onChange = ({ role, id }) => (role === "context" ? hub.changed({ type: "notes" }) : notify(id));
+    live.on("change", (id: string) => notify(id));
+    live.on("activity", (id: string, activity) => hub.send({ type: "activity", sessionId: id, activity }));
+
+    const tools = new DeskTools(repo, live, shots, (id) => notify(id));
+    const missingAfterShot = async (s: SessionRow): Promise<string | null> => {
+      const [items, pairs] = await Promise.all([repo.listItems(s.id), repo.listShots(s.id)]);
+      const missing = items.filter(
+        (i) => i.origin === "asked" && i.lifecycle === "completed" && i.visible !== false && !pairs.some((p) => p.changeId === i.id && p.after),
+      );
+      if (!missing.length) return null;
+      const names = missing.map((i) => `"${i.title}"`).join(", ");
+      return `These visible tasks are marked done with no after picture: ${names}. For each, call desk_shot with when: "after" for the page it changed. If a task changed nothing visible, call desk_task for it with visible: false. Then call desk_finish again.`;
+    };
+
+    const app = express();
+    app.disable("x-powered-by");
+    app.use(
+      "/api",
+      apiRouter({
+        repo,
+        view,
+        actions,
+        hub,
+        permissions,
+        engineReady: () => engine.ready,
+        version: () => ({ engineCommit: pin.commit.slice(0, 12), surface: pin.surface, watcher: watcher?.lastError ? `failing: ${watcher.lastError}` : "ok" }),
+      }),
+    );
+    app.use("/hooks", hooksRouter({ repo, live, actions, permissions, onChange: notify, missingAfterShot: shots ? missingAfterShot : undefined, log }));
+    app.use("/mcp", mcpRouter(tools, log));
+
+    const port = opts.port ?? SERVER_PORT;
+    server = await new Promise((resolve, reject) => {
+      const s = app.listen(port, SERVER_HOST, () => resolve(s));
+      s.on("error", reject);
+    });
+    // Hooks wait on the person for permission prompts; keep sockets open.
+    server!.requestTimeout = 0;
+    server!.headersTimeout = 0;
+    if (opts.watch !== false) {
+      watcher = new SessionWatcher(claude, repo, live, actions, config.pollMs, log);
+      watcher.start();
+    }
+    log(`desk server on http://${SERVER_HOST}:${port} (engine ${pin.commit.slice(0, 12)}, ${pin.surface} surface)`);
+    return { server: server!, repo, view, actions, live, hub, tools, permissions, shutdown, port };
+  } catch (e) {
+    await shutdown();
+    throw e;
+  }
+}
+
+const isMain = process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, "/").split("/").pop()!);
+if (isMain && !process.env.DESK_NO_AUTOSTART) {
+  startDeskServer()
+    .then(async (d) => {
+      const claudeVersion = await new RealClaude().version();
+      log(claudeVersion ? `Claude Code ${claudeVersion}` : "Claude Code not found on PATH: sessions cannot start");
+      let stopping = false;
+      const stop = async () => {
+        if (stopping) return;
+        stopping = true;
+        log("stopping");
+        await d.shutdown();
+        process.exit(0);
+      };
+      process.on("SIGINT", stop);
+      process.on("SIGTERM", stop);
+    })
+    .catch((e) => {
+      if (e instanceof LockError) console.error(e.message);
+      else if (e?.code === "EADDRINUSE") console.error(`Port ${SERVER_PORT} is in use. Is another desk server running?`);
+      else console.error("desk server failed to start:", e);
+      process.exit(1);
+    });
+}

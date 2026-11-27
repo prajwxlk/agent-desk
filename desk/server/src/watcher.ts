@@ -1,0 +1,82 @@
+/**
+ * Polls `claude agents --json --all` every 2 seconds and keeps the live state of
+ * desk sessions current between hooks. Never reads ~/.claude/jobs/.
+ */
+import type { AgentInfo, ClaudeCli } from "./claude.ts";
+import type { DeskActions } from "./actions.ts";
+import type { DeskRepo, SessionRow } from "./native/repo.ts";
+import type { CliState, LiveStore } from "./state.ts";
+
+export class SessionWatcher {
+  private timer?: NodeJS.Timeout;
+  private running = false;
+  private failures = 0;
+  lastError?: string;
+
+  constructor(
+    private readonly claude: ClaudeCli,
+    private readonly repo: DeskRepo,
+    private readonly live: LiveStore,
+    private readonly actions: DeskActions,
+    private readonly pollMs: number,
+    private readonly log: (s: string) => void = () => {},
+  ) {}
+
+  start() {
+    const tick = async () => {
+      if (this.running) return;
+      this.running = true;
+      try {
+        await this.poll();
+        this.failures = 0;
+        this.lastError = undefined;
+      } catch (e: any) {
+        this.failures++;
+        this.lastError = e.message;
+        if (this.failures === 1 || this.failures % 30 === 0) this.log(`claude agents --json failed: ${e.message}`);
+      } finally {
+        this.running = false;
+      }
+    };
+    void tick();
+    this.timer = setInterval(tick, this.pollMs);
+  }
+
+  stop() {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = undefined;
+  }
+
+  static match(s: SessionRow, agents: AgentInfo[]): AgentInfo | undefined {
+    return (
+      agents.find((a) => a.sessionId && a.sessionId === s.claudeSessionId) ??
+      agents.find((a) => a.id && s.shortId && a.id === s.shortId) ??
+      undefined
+    );
+  }
+
+  async poll() {
+    const sessions = (await this.repo.listSessions()).filter((s) => !s.sample && s.place !== "cloud" && s.lifecycle !== "closed" && (s.claudeSessionId || s.shortId));
+    if (!sessions.length) return;
+    const agents = await this.claude.list(true);
+    for (const s of sessions) {
+      const a = SessionWatcher.match(s, agents);
+      if (!a) continue;
+      const prev = this.live.peek(s.id)?.cli;
+      const state = (a.state as CliState | undefined) ?? (a.status === "busy" ? "working" : a.status === "waiting" ? "blocked" : prev?.state);
+      const changed = prev?.state !== state || prev?.status !== a.status || prev?.waitingFor !== a.waitingFor;
+      if (!changed) {
+        if (prev) prev.seenAt = Date.now();
+        continue;
+      }
+      this.live.update(s.id, (l) => {
+        l.cli = { state, status: a.status, waitingFor: a.waitingFor, id: a.id, pid: a.pid, seenAt: Date.now() };
+        l.stateAt = new Date().toISOString();
+        if (state === "working") l.stoppedIdle = false;
+      });
+      if (a.id && a.id !== s.shortId) await this.repo.updateSession(s.id, { shortId: a.id }, "record the background session's short id");
+      // A session that is no longer working can take queued messages.
+      if (prev?.state === "working" && state !== "working") void this.actions.deliverPending(s.id);
+    }
+  }
+}

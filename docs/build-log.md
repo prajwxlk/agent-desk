@@ -62,3 +62,18 @@ From the official docs (hooks, agent view, CLI, permissions, MCP), fetched 2026-
 - MCP over HTTP: `{"mcpServers":{"desk":{"type":"http","url":…}}}`. Network MCP servers have a 5-minute *idle* window (`CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT`), so `desk_ask` still must not wait for the answer.
 - `--resume <id> --bg` either continues the session under the same id or starts a copy and prints a `note:` line. The desk resumes only when the CLI reports the session not working.
 - **Workspace trust.** `claude --bg` in a folder Claude Code has not trusted exits with "Workspace not trusted. Run `claude` in <folder> once and accept the trust prompt". Trust is per folder and is not inherited from a parent. The desk detects this and shows you the one-time command; it does not edit Claude Code's own config.
+
+## M1 Desk server and seed data
+
+**Built.** `desk/server`: `engine.ts` (the single engine process, a one-at-a-time call queue, restart with backoff, one `run_key` per process), `native/repo.ts` (the whole mapping; reads the desk graph with three keyset-paged `query_sql` calls and keeps it in memory, since the desk is the only writer), `state.ts` (live Claude Code state, never stored, combined with Native into cards and pages), `api.ts` (REST + `/api/stream`), `lock.ts` (pid file), `seed.ts`, and `npm run desk:seed`. The same commit also has the M3–M5 modules (`claude.ts`, `mcp.ts`, `hooks.ts`, `watcher.ts`, `shots.ts`, `permissions.ts`, `actions.ts`); their checks are recorded under those milestones.
+
+**Seed.** `npm run desk:seed` writes the six sessions from the Home board into Native. "Rebuild the pricing page" carries all of design B1: goal with four checks, four planned changes, one found-and-fixed item, one parked item, two suggestions, the open question with three options, two before/after pairs, four context notes. `--pricing working|finished` writes it in the other two states; `--reset` archives the old samples. If the desk server is running, the seed goes through it, so there is still one writer.
+
+**Checks.**
+
+- `GET /api/sessions/:id` for the seeded session returns the card, goal and checks, question and options, changes, found, suggested, before/after pairs, notes and the next-needs-you list, all read back from Native.
+- A second desk server refuses: `Another desk server (pid 15078) already owns this database. Stop it first; the engine allows only one writer per database file.`
+- `POST /api/sessions/:id/answer` writes a `Resolution/decision`, resolves the question comment and moves the card; `/api/stream` sends `sessions` and `session` events.
+- A POST carrying `Origin: https://evil.example` is refused; the server binds to 127.0.0.1.
+
+**Found on the way.** Native counts archived records as live members of their folder, so a folder that ever held records can never be archived (deleting needs a prepared plan). The seed's `--reset` archives sample records but keeps the sample project folders and reuses them.

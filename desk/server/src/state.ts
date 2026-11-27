@@ -1,0 +1,447 @@
+/**
+ * Live session state (from Claude Code, never stored) combined with the
+ * durable records in Native into what the UI shows.
+ */
+import { EventEmitter } from "node:events";
+import type {
+  ActivityDTO, BlockedDTO, Column, ItemDTO, ItemStatus, NoteDTO, PermissionDTO, ProjectDTO,
+  QuestionDTO, SessionCardDTO, SessionPageDTO, SessionState, ShotPairDTO,
+} from "./types.ts";
+import type { DeskRepo, ItemRow, NoteRow, QuestionRow, SessionRow, ShotRow } from "./native/repo.ts";
+
+// ---------------------------------------------------------------- live state
+
+export type CliState = "working" | "blocked" | "done" | "failed" | "stopped";
+
+export interface LiveSession {
+  deskId: string;
+  /** From `claude agents --json`. */
+  cli?: { state?: CliState; status?: string; waitingFor?: string; id?: string; pid?: number; seenAt: number };
+  /** Latest lines from PostToolUse hooks, newest last. */
+  activity: ActivityDTO[];
+  /** Files edited according to PostToolUse, for "edits not reported". */
+  filesTouched: Set<string>;
+  notification?: { type: string; message: string; at: string };
+  permission?: PermissionDTO;
+  /** Launch problem, e.g. the folder is not trusted by Claude Code. */
+  launchError?: { kind: BlockedDTO["kind"]; text: string; command?: string };
+  /** When the visible state last changed. */
+  stateAt?: string;
+  lastState?: SessionState;
+  /** The turn ended (Stop hook) without desk_finish or a question. */
+  stoppedIdle?: boolean;
+  ended?: boolean;
+  /** How many times the stop gate has blocked in a row. */
+  gateBlocks: number;
+}
+
+export class LiveStore extends EventEmitter {
+  private sessions = new Map<string, LiveSession>();
+
+  get(deskId: string): LiveSession {
+    let s = this.sessions.get(deskId);
+    if (!s) {
+      s = { deskId, activity: [], filesTouched: new Set(), gateBlocks: 0 };
+      this.sessions.set(deskId, s);
+    }
+    return s;
+  }
+
+  peek(deskId: string): LiveSession | undefined {
+    return this.sessions.get(deskId);
+  }
+
+  update(deskId: string, fn: (s: LiveSession) => void) {
+    const s = this.get(deskId);
+    fn(s);
+    this.emit("change", deskId);
+  }
+
+  addActivity(deskId: string, a: ActivityDTO) {
+    const s = this.get(deskId);
+    s.activity.push(a);
+    if (s.activity.length > 30) s.activity.splice(0, s.activity.length - 30);
+    this.emit("activity", deskId, a);
+  }
+}
+
+// ---------------------------------------------------------------- derivations
+
+const PLACE_LABEL = { here: "Local", worktree: "Worktree", cloud: "Cloud" } as const;
+export const placeLabel = (p: keyof typeof PLACE_LABEL) => PLACE_LABEL[p] ?? p;
+
+function itemStatus(i: ItemRow, openQuestions: QuestionRow[]): ItemStatus {
+  if (i.origin === "found" && i.fixed) return "fixed";
+  if (i.lifecycle === "completed") return "done";
+  if (i.lifecycle === "closed") return "dropped";
+  if (i.lifecycle === "blocked" || openQuestions.some((q) => q.changeId === i.id)) return "waiting";
+  if (i.lifecycle === "in_progress") return "running";
+  if (i.origin !== "asked") return "parked";
+  return "todo";
+}
+
+function itemNote(i: ItemRow, status: ItemStatus): string {
+  if (i.note) return i.note;
+  const files = i.files.length ? `${i.files.length} file${i.files.length === 1 ? "" : "s"}` : "";
+  switch (status) {
+    case "done":
+      return files || "Done";
+    case "fixed":
+      return "Fixed";
+    case "waiting":
+      return "Waiting on you";
+    case "running":
+      return "Building now";
+    case "parked":
+      return i.origin === "found" ? "Parked" : "";
+    case "dropped":
+      return "Dropped";
+    default:
+      return "Not started";
+  }
+}
+
+export function toItemDTO(i: ItemRow, openQuestions: QuestionRow[], sessionTitle?: string): ItemDTO {
+  const status = itemStatus(i, openQuestions);
+  let originLine: string | undefined;
+  const during = i.during ? ` while working on “${i.during}”` : "";
+  if (i.origin === "found") originLine = i.fixed ? `Found and fixed${during}.` : `Found${during}. Not started.`;
+  void sessionTitle;
+  if (i.origin === "suggested") originLine = "Suggested by this session. Not started.";
+  if (i.startedSessionId) originLine = "Started in its own session.";
+  return {
+    id: i.id,
+    title: i.title,
+    origin: i.origin,
+    status,
+    note: itemNote(i, status),
+    files: i.files,
+    goal: i.goal,
+    description: i.description,
+    found: i.found,
+    did: i.did,
+    originLine,
+    doing: i.doing,
+    approach: i.approach,
+    visible: i.visible,
+    startedSessionId: i.startedSessionId,
+    updatedAt: i.updatedAt,
+  };
+}
+
+export function toQuestionDTO(q: QuestionRow): QuestionDTO {
+  return { id: q.id, question: q.question, context: q.context, options: q.options, askedAt: q.askedAt, changeId: q.changeId };
+}
+
+export function toShotDTO(s: ShotRow): ShotPairDTO {
+  const side = (x?: { path: string; sha256: string; at: string }) =>
+    x ? { url: `/api/shots/${encodeURIComponent(x.path.replace(/^data\/shots\//, ""))}`, capturedAt: x.at, sha256: x.sha256, pageUrl: s.url } : undefined;
+  return {
+    id: s.id,
+    changeId: s.changeId,
+    label: s.label,
+    before: side(s.before),
+    after: side(s.after),
+    sample: s.sampleBefore || s.sampleAfter ? { before: s.sampleBefore, after: s.sampleAfter } : undefined,
+    reviewed: s.reviewed,
+  };
+}
+
+export function toNoteDTO(n: NoteRow, names: { projects: Map<string, string>; sessions: Map<string, string> }): NoteDTO {
+  const scopeName =
+    n.scope === "all" ? "All projects" : n.scope === "project" ? (names.projects.get(n.projectId ?? "") ?? "One project") : "This session only";
+  return { id: n.id, title: n.title, body: n.body, scope: n.scope, scopeId: n.scope === "project" ? n.projectId : n.sessionId, scopeName, updatedAt: n.updatedAt };
+}
+
+function shotCaptured(s: ShotRow): boolean {
+  return !!(s.after || s.sampleAfter);
+}
+
+/** Which state a session is in, from Native plus the live CLI view. */
+export function deriveState(s: SessionRow, live: LiveSession | undefined, openQuestions: QuestionRow[]): SessionState {
+  if (s.place === "cloud" && !s.sample) return "cloud";
+  if (s.lifecycle === "closed") return "stopped";
+  if (openQuestions.length) return "asking";
+  if (live?.permission || live?.launchError) return "blocked";
+  if (s.finishedAt) return "finished";
+  if (s.sample && s.sampleState) return s.sampleState === "asking" ? "working" : (s.sampleState as SessionState);
+  const cli = live?.cli?.state;
+  if (cli === "blocked") return "blocked";
+  if (cli === "failed") return "failed";
+  if (cli === "working") return "working";
+  if (s.deskState === "stopped" || cli === "stopped") return "stopped";
+  if (live?.ended || s.deskState === "ended") return "ended";
+  if (cli === "done" || live?.stoppedIdle) return "idle";
+  if (!live?.cli && !live?.activity.length) return "starting";
+  return "working";
+}
+
+export function columnFor(state: SessionState): Column {
+  switch (state) {
+    case "asking":
+    case "blocked":
+    case "failed":
+    case "idle":
+    case "stopped":
+    case "ended":
+      return "needs";
+    case "finished":
+      return "review";
+    default:
+      return "running";
+  }
+}
+
+// ---------------------------------------------------------------- view builder
+
+export class DeskView {
+  constructor(
+    private readonly repo: DeskRepo,
+    private readonly live: LiveStore,
+  ) {}
+
+  async projects(): Promise<ProjectDTO[]> {
+    const [projects, sessions] = await Promise.all([this.repo.listProjects(), this.repo.listSessions()]);
+    return projects.map((p) => ({
+      id: p.id,
+      name: p.name,
+      path: p.path,
+      sessionCount: sessions.filter((s) => s.projectId === p.id && s.lifecycle !== "closed").length,
+    }));
+  }
+
+  private stateLine(state: SessionState, s: SessionRow, q: QuestionRow | undefined, live: LiveSession | undefined, items: ItemRow[]): string {
+    switch (state) {
+      case "asking":
+        return `Question: ${q?.question ?? ""}`;
+      case "blocked":
+        if (live?.launchError) return live.launchError.text;
+        if (live?.permission) return `Permission: ${live.permission.summary}`;
+        return live?.cli?.waitingFor === "permission prompt"
+          ? "Permission: waiting for approval. Approve it in Claude Code."
+          : `Waiting: ${live?.cli?.waitingFor ?? "needs input in Claude Code"}`;
+      case "failed":
+        return "The session failed. Open it in Claude Code to see why.";
+      case "finished": {
+        const pr = s.prUrl ? `PR #${s.prUrl.split("/").pop()}` : "Finished";
+        const tests = s.tests === "pass" ? " · checks passed" : s.tests === "fail" ? " · tests fail" : "";
+        return pr + tests;
+      }
+      case "idle":
+        return "Stopped without reporting back. Send it a message or close it.";
+      case "stopped":
+        return s.lifecycle === "closed" ? "Closed." : "Stopped. Send it a message to resume, or close it.";
+      case "ended":
+        return "The session ended.";
+      case "cloud":
+        return "Running in the cloud. Open it on claude.ai.";
+      case "starting":
+        return "Starting…";
+      default: {
+        const now = items.find((i) => i.lifecycle === "in_progress");
+        const act = live?.activity.at(-1);
+        if (now?.doing) return `Now: ${lower(now.doing)}`;
+        if (s.sample && s.sampleActivity?.length) return `Now: ${s.sampleActivity[0]}`;
+        if (now) return `Now: ${lower(now.title)}`;
+        if (act) return `Now: ${act.text}`;
+        return "Now: planning";
+      }
+    }
+  }
+
+  private async build(
+    s: SessionRow,
+    ctx: { projects: Map<string, string>; items: ItemRow[]; questions: QuestionRow[]; shots: ShotRow[]; notes: number; goal?: string },
+  ): Promise<SessionCardDTO> {
+    const live = this.live.peek(s.id);
+    const openQs = ctx.questions.filter((q) => q.open);
+    const state = deriveState(s, live, openQs);
+    const asked = ctx.items.filter((i) => i.origin === "asked");
+    const found = ctx.items.filter((i) => i.origin === "found");
+    const suggested = ctx.items.filter((i) => i.origin === "suggested");
+    const counted = [...asked, ...found];
+    const done = counted.filter((i) => i.lifecycle === "completed" || (i.origin === "found" && i.fixed)).length;
+    const q = openQs[0];
+    let meta = counted.length ? `${done} of ${counted.length} tasks` : "No plan yet";
+    if (found.length) meta += ` · ${found.length} found`;
+    if (state === "finished" && s.tests === "pass") meta += " · tests pass";
+    const captured = ctx.shots.filter(shotCaptured).length;
+
+    // When did the current state begin?
+    let stateAt = s.updatedAt;
+    if (state === "asking" && q) stateAt = q.askedAt;
+    else if (state === "finished" && s.finishedAt) stateAt = s.finishedAt;
+    else if (live?.stateAt) stateAt = live.stateAt;
+    else if (s.sample) stateAt = s.createdAt;
+
+    let blocked: BlockedDTO | undefined;
+    if (state === "blocked" || state === "failed") {
+      if (s.sample && s.sampleLine)
+        blocked = { kind: "permission", text: s.sampleLine.replace(/^Permission: /, ""), command: `claude attach ${s.ref}` };
+      else if (live?.launchError) blocked = { kind: live.launchError.kind, text: live.launchError.text, command: live.launchError.command };
+      else if (live?.permission) blocked = { kind: "permission", text: live.permission.summary, permission: live.permission, command: s.shortId ? `claude attach ${s.shortId}` : undefined };
+      else if (state === "failed") blocked = { kind: "failed", text: "The session failed.", command: s.shortId ? `claude logs ${s.shortId}` : undefined };
+      else blocked = { kind: live?.cli?.waitingFor === "permission prompt" ? "permission" : "input", text: live?.cli?.waitingFor ?? "Needs input", command: s.shortId ? `claude attach ${s.shortId}` : undefined };
+    }
+
+    const nowItem = ctx.items.find((i) => i.lifecycle === "in_progress");
+    const lastDone = [...ctx.items].filter((i) => i.lifecycle === "completed" || i.fixed).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+    const shotPairs = ctx.shots.map(toShotDTO);
+    return {
+      id: s.id,
+      ref: s.ref,
+      title: s.title,
+      project: { id: s.projectId, name: ctx.projects.get(s.projectId) ?? "Project" },
+      place: s.place,
+      state,
+      column: columnFor(state),
+      createdAt: s.createdAt,
+      updatedAt: s.updatedAt,
+      stateSince: stateAt,
+      stateLine: s.sample && s.sampleLine && state === s.sampleState ? s.sampleLine : this.stateLine(state, s, q, live, ctx.items),
+      progress: { done, total: counted.length },
+      meta,
+      goal: ctx.goal,
+      question: q ? toQuestionDTO(q) : undefined,
+      blocked,
+      preview: {
+        now:
+          state === "asking"
+            ? q?.changeId && ctx.items.some((i) => i.id === q.changeId)
+              ? `“${ctx.items.find((i) => i.id === q.changeId)!.title}” waits on your answer.`
+              : "Waiting on your answer."
+            : state === "finished"
+              ? "Finished. Waiting for your review."
+              : state === "blocked" || state === "failed"
+                ? blocked?.kind === "permission"
+                  ? `Paused at a permission prompt${nowItem ? ` during “${nowItem.title}”` : ""}.`
+                  : blocked?.kind === "untrusted"
+                    ? "Waiting for Claude Code to trust the project folder."
+                    : (blocked?.text ?? "Paused.")
+                : state === "idle" || state === "stopped"
+                  ? "Stopped. Nothing is running."
+              : nowItem?.doing ?? nowItem?.title ?? live?.activity.at(-1)?.text ?? (s.sampleActivity?.[0] ? cap(s.sampleActivity[0]) : "Planning the work."),
+        latest: lastDone ? (lastDone.origin === "found" && lastDone.did ? lastDone.did : `${lastDone.title}.`) : "Nothing finished yet.",
+        changes: `${done} of ${counted.length} done${found.length ? ` · ${found.length} found` : ""}`,
+        shots: { captured, total: ctx.shots.length, pairs: shotPairs.slice(0, 2) },
+        suggestedCount: suggested.filter((i) => i.lifecycle === "open").length + found.filter((i) => !i.fixed && i.lifecycle === "open").length,
+        notesCount: ctx.notes,
+      },
+      prUrl: s.prUrl,
+      claudeId: s.claudeSessionId,
+      cloudUrl: s.cloudUrl,
+    };
+  }
+
+  async cards(): Promise<SessionCardDTO[]> {
+    const [sessions, projects, items, questions, shots, notes, goals] = await Promise.all([
+      this.repo.listSessions(),
+      this.repo.listProjects(),
+      this.repo.listItems(),
+      this.repo.listQuestions(),
+      this.repo.listShots(),
+      this.repo.listNotes(),
+      Promise.resolve(null),
+    ]);
+    void goals;
+    const pmap = new Map(projects.map((p) => [p.id, p.name]));
+    const out: SessionCardDTO[] = [];
+    for (const s of sessions) {
+      if (s.lifecycle === "closed") continue;
+      const goal = await this.repo.getGoal(s.id);
+      const sNotes = notes.filter((n) => n.scope === "all" || (n.scope === "project" && n.projectId === s.projectId) || (n.scope === "session" && n.sessionId === s.id));
+      out.push(
+        await this.build(s, {
+          projects: pmap,
+          items: items.filter((i) => i.sessionId === s.id),
+          questions: questions.filter((q) => q.sessionId === s.id),
+          shots: shots.filter((x) => x.sessionId === s.id),
+          notes: sNotes.length,
+          goal: goal?.sentence,
+        }),
+      );
+    }
+    // Needs you: longest wait first. Running and review: most recent first.
+    const order: Record<string, number> = { needs: 0, running: 1, review: 2, ended: 3 };
+    out.sort((a, b) =>
+      a.column !== b.column
+        ? order[a.column]! - order[b.column]!
+        : a.column === "needs"
+          ? a.stateSince.localeCompare(b.stateSince)
+          : b.stateSince.localeCompare(a.stateSince),
+    );
+    return out;
+  }
+
+  async page(id: string): Promise<SessionPageDTO | null> {
+    const s = await this.repo.getSession(id);
+    if (!s) return null;
+    const [projects, items, questions, shots, notes, goal, allCards] = await Promise.all([
+      this.repo.listProjects(),
+      this.repo.listItems(s.id),
+      this.repo.listQuestions(s.id),
+      this.repo.listShots(s.id),
+      this.repo.notesFor(s.id),
+      this.repo.getGoal(s.id),
+      this.cards(),
+    ]);
+    const pmap = new Map(projects.map((p) => [p.id, p.name]));
+    const card = await this.build(s, { projects: pmap, items, questions, shots, notes: notes.length, goal: goal?.sentence });
+    const openQs = questions.filter((q) => q.open);
+    const live = this.live.peek(s.id);
+    const asked = items.filter((i) => i.origin === "asked");
+    const filesChanged = new Set([...items.flatMap((i) => i.files), ...(live?.filesTouched ?? [])]).size;
+    const nowItem = items.find((i) => i.lifecycle === "in_progress" && i.origin === "asked") ?? items.find((i) => i.lifecycle === "in_progress");
+
+    const activity: ActivityDTO[] = live?.activity.length
+      ? [...live.activity].reverse()
+      : (s.sampleActivity ?? []).map((line, i) => ({ at: new Date(Date.now() - i * 60_000).toISOString(), line, text: line }));
+    const latestDone = [...items]
+      .filter((i) => i.lifecycle === "completed" || i.fixed)
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .map((i) => ({ at: i.updatedAt, line: i.title, text: i.origin === "found" && i.did ? i.did : `Finished: ${i.title}` }));
+    const shotEvents = shots.flatMap((x) => [
+      ...(x.before ? [{ at: x.before.at, line: `desk_shot before ${x.label}`, text: `Captured the before picture of ${lower(x.label)}` }] : []),
+      ...(x.after ? [{ at: x.after.at, line: `desk_shot after ${x.label}`, text: `Captured the after picture of ${lower(x.label)}` }] : []),
+    ]);
+    const latest = live?.activity.length
+      ? [...live.activity].reverse().slice(0, 3)
+      : [...latestDone, ...shotEvents].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 3);
+
+    const needsYou = allCards.filter((c) => c.column === "needs").map((c) => c.id);
+    return {
+      card,
+      goal: goal ? { id: goal.id, sentence: goal.sentence, checks: goal.checks } : undefined,
+      changes: asked.map((i) => toItemDTO(i, openQs)),
+      found: items.filter((i) => i.origin === "found").map((i) => toItemDTO(i, openQs)),
+      suggested: items.filter((i) => i.origin === "suggested").map((i) => toItemDTO(i, openQs)),
+      shots: shots.map(toShotDTO),
+      notes: notes.map((n) => toNoteDTO(n, { projects: pmap, sessions: new Map([[s.id, s.title]]) })),
+      answers: questions
+        .filter((q) => !q.open)
+        .map((q) => ({ id: q.id, questionId: q.id, answer: q.answer ?? "", answeredAt: q.answeredAt ?? "" })),
+      working:
+        card.state === "working" || card.state === "starting"
+          ? {
+              doing: nowItem?.doing ?? nowItem?.title ?? (s.sample ? s.title : "Getting started"),
+              approach: nowItem?.approach ?? "",
+              activity: activity[0] ?? null,
+              latest,
+            }
+          : undefined,
+      finished: s.finishedAt ? { summary: s.summary ?? "", prUrl: s.prUrl, testsPass: s.tests === "pass" ? true : s.tests === "fail" ? false : undefined, filesChanged } : undefined,
+      filesChanged,
+      testsPass: s.tests === "pass" ? true : s.tests === "fail" ? false : undefined,
+      needsYou,
+      cwd: s.cwd,
+      attachCommand: s.shortId ? `claude attach ${s.shortId}` : s.claudeSessionId ? `claude --resume ${s.claudeSessionId}` : undefined,
+    };
+  }
+}
+
+function lower(s: string): string {
+  return s ? s[0]!.toLowerCase() + s.slice(1) : s;
+}
+function cap(s: string): string {
+  return s ? s[0]!.toUpperCase() + s.slice(1) : s;
+}

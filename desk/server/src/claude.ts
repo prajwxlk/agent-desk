@@ -1,0 +1,184 @@
+/**
+ * The only place that runs the `claude` CLI: start, resume, stop, list, logs.
+ *
+ * Background sessions are a research preview, so every command and JSON field
+ * the desk depends on is handled here and nowhere else. Tests point
+ * DESK_CLAUDE_BIN at a fake.
+ */
+import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
+
+export interface AgentInfo {
+  id?: string;
+  sessionId?: string;
+  state?: "working" | "blocked" | "done" | "failed" | "stopped" | string;
+  status?: "busy" | "waiting" | "idle" | string;
+  waitingFor?: string;
+  cwd?: string;
+  name?: string;
+  kind?: string;
+  pid?: number;
+  startedAt?: number;
+}
+
+export interface StartOptions {
+  cwd: string;
+  prompt: string;
+  /** UUID the desk chose; passed with --session-id so hooks map straight to the desk record. */
+  sessionId: string;
+  name: string;
+  settingsPath: string;
+  mcpConfig: object;
+  rulesPath: string;
+  permissionMode?: string;
+  model?: string;
+}
+
+export interface ResumeOptions {
+  cwd: string;
+  settingsPath: string;
+  mcpConfig: object;
+  rulesPath: string;
+  permissionMode?: string;
+}
+
+export class UntrustedFolderError extends Error {
+  constructor(readonly folder: string) {
+    super(`Claude Code has not trusted ${folder} yet.`);
+  }
+}
+
+export class ClaudeError extends Error {
+  constructor(
+    message: string,
+    readonly output: string,
+  ) {
+    super(message);
+  }
+}
+
+export interface ClaudeCli {
+  version(): Promise<string | null>;
+  list(all?: boolean): Promise<AgentInfo[]>;
+  startBg(o: StartOptions): Promise<{ shortId?: string; output: string }>;
+  resumeBg(claudeSessionId: string, message: string, o: ResumeOptions): Promise<{ output: string; newSessionId?: string; shortId?: string }>;
+  stop(id: string): Promise<string>;
+  logs(id: string): Promise<string>;
+  startCloud(task: string, cwd: string, name: string): Promise<{ url?: string; output: string }>;
+}
+
+interface RunResult {
+  code: number;
+  stdout: string;
+  stderr: string;
+}
+
+function run(bin: string, args: string[], opts: { cwd?: string; timeoutMs?: number; env?: NodeJS.ProcessEnv } = {}): Promise<RunResult> {
+  return new Promise((resolve) => {
+    const child = spawn(bin, args, {
+      cwd: opts.cwd,
+      env: opts.env ?? process.env,
+      stdio: ["ignore", "pipe", "pipe"],
+      shell: process.platform === "win32",
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (d) => (stdout += d));
+    child.stderr.on("data", (d) => (stderr += d));
+    const timer = setTimeout(() => child.kill("SIGTERM"), opts.timeoutMs ?? 60_000);
+    child.on("error", (err) => {
+      clearTimeout(timer);
+      resolve({ code: -1, stdout, stderr: stderr + String(err) });
+    });
+    child.on("exit", (code) => {
+      clearTimeout(timer);
+      resolve({ code: code ?? -1, stdout, stderr });
+    });
+  });
+}
+
+const SHORT_ID = /\b([0-9a-f]{8})\b/;
+const UUID = /\b([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b/;
+
+function checkTrust(r: RunResult, cwd: string) {
+  const all = r.stdout + r.stderr;
+  if (/Workspace not trusted/i.test(all)) throw new UntrustedFolderError(cwd);
+}
+
+export class RealClaude implements ClaudeCli {
+  private inlineRules = process.env.DESK_INLINE_RULES === "1";
+
+  constructor(readonly bin: string = process.env.DESK_CLAUDE_BIN || "claude") {}
+
+  async version(): Promise<string | null> {
+    const r = await run(this.bin, ["--version"], { timeoutMs: 15_000 });
+    return r.code === 0 ? r.stdout.trim() : null;
+  }
+
+  async list(all = true): Promise<AgentInfo[]> {
+    const r = await run(this.bin, ["agents", "--json", ...(all ? ["--all"] : [])], { timeoutMs: 15_000 });
+    if (r.code !== 0) throw new ClaudeError(`claude agents --json failed: ${r.stderr.trim() || r.stdout.trim()}`, r.stderr);
+    const text = r.stdout.trim();
+    const start = text.indexOf("[");
+    if (start < 0) return [];
+    try {
+      const arr = JSON.parse(text.slice(start));
+      return Array.isArray(arr) ? arr : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private wiring(o: { settingsPath: string; mcpConfig: object; rulesPath: string; permissionMode?: string }): string[] {
+    const args = ["--settings", o.settingsPath, "--mcp-config", JSON.stringify(o.mcpConfig)];
+    if (this.inlineRules) args.push("--append-system-prompt", readFileSync(o.rulesPath, "utf8"));
+    else args.push("--append-system-prompt-file", o.rulesPath);
+    if (o.permissionMode) args.push("--permission-mode", o.permissionMode);
+    return args;
+  }
+
+  async startBg(o: StartOptions): Promise<{ shortId?: string; output: string }> {
+    const args = ["--bg", "--session-id", o.sessionId, "--name", o.name, ...this.wiring(o)];
+    if (o.model) args.push("--model", o.model);
+    args.push("--", o.prompt);
+    let r = await run(this.bin, args, { cwd: o.cwd, timeoutMs: 90_000 });
+    if (r.code !== 0 && !this.inlineRules && /unknown option.*append-system-prompt-file/i.test(r.stderr + r.stdout)) {
+      // Older CLI: pass the rules inline instead.
+      this.inlineRules = true;
+      return this.startBg(o);
+    }
+    checkTrust(r, o.cwd);
+    if (r.code !== 0) throw new ClaudeError(`claude --bg failed: ${(r.stderr || r.stdout).trim().slice(0, 500)}`, r.stdout + r.stderr);
+    const out = r.stdout + r.stderr;
+    return { shortId: SHORT_ID.exec(out.replace(UUID, ""))?.[1], output: out };
+  }
+
+  async resumeBg(claudeSessionId: string, message: string, o: ResumeOptions) {
+    const args = ["--resume", claudeSessionId, "--bg", ...this.wiring(o), "--", message];
+    const r = await run(this.bin, args, { cwd: o.cwd, timeoutMs: 90_000 });
+    checkTrust(r, o.cwd);
+    if (r.code !== 0) throw new ClaudeError(`claude --resume --bg failed: ${(r.stderr || r.stdout).trim().slice(0, 500)}`, r.stdout + r.stderr);
+    const out = r.stdout + r.stderr;
+    // "note:" means Claude Code started a copy under a new id.
+    const note = /note:.*?([0-9a-f]{8}-[0-9a-f-]{27})/i.exec(out);
+    return { output: out, newSessionId: note?.[1], shortId: SHORT_ID.exec(out.replace(UUID, ""))?.[1] };
+  }
+
+  async stop(id: string): Promise<string> {
+    const r = await run(this.bin, ["stop", id], { timeoutMs: 30_000 });
+    if (r.code !== 0) throw new ClaudeError(`claude stop failed: ${(r.stderr || r.stdout).trim()}`, r.stderr);
+    return r.stdout.trim();
+  }
+
+  async logs(id: string): Promise<string> {
+    const r = await run(this.bin, ["logs", id], { timeoutMs: 30_000 });
+    return (r.stdout || r.stderr).trim();
+  }
+
+  async startCloud(task: string, cwd: string, name: string): Promise<{ url?: string; output: string }> {
+    const r = await run(this.bin, ["--cloud", task, "--name", name], { cwd, timeoutMs: 120_000 });
+    const out = r.stdout + r.stderr;
+    if (r.code !== 0) throw new ClaudeError(`claude --cloud failed: ${out.trim().slice(0, 500)}`, out);
+    return { url: /https:\/\/claude\.ai\/code\/[^\s"')]+/.exec(out)?.[0], output: out };
+  }
+}
