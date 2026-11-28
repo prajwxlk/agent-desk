@@ -54,6 +54,7 @@ agent-desk/
   docs/
     native-mapping.md   how each concept is stored in Native, with real example records
     build-log.md        what each milestone built and the checks that prove it
+    terminal-parity.md  each thing Claude Code's terminal does, and how the desk does it
   design/
     source/             the design boards' source
     screens/            screenshots of the running desk at 1440 by 900
@@ -70,6 +71,8 @@ agent-desk/
 | `merge` | `open` | **Merge the pull request** opens the PR page. Set `gh` to have the desk run `gh pr merge`. |
 | `model` | (Claude Code's default) | Model for desk-started sessions, for example `sonnet`. |
 | `pollMs` | `2000` | How often the desk reads `claude agents --json`. |
+| `runtime` | `host` | `host`: each session runs in a session host the desk drives live (Console, slash commands, Esc, mode and model, every prompt answered from the desk). `bg`: the older `claude --bg` sessions. |
+| `hostIdleMinutes` | `60` | A session host with nothing to do exits after this long; the next message starts it again. |
 
 ## Backups
 
@@ -85,7 +88,7 @@ Writes `data/backups/<time>/` with a verified single-file snapshot of the databa
 npm test
 ```
 
-Runs unit tests and end-to-end tests: the real desk server and Native engine on a throwaway database, with a fake `claude` (`desk/server/test/fake-claude.mjs`) that acts out sessions through the desk tools and hooks. Covers starting, asking, answering, messages, the stop gate, before/after pictures, starting parked items, permission prompts (including prompts held only in Claude Code's dialog), switching the permission mode mid-turn, context notes, backups and recovery after a restart.
+Runs unit tests and end-to-end tests: the real desk server and Native engine on a throwaway database, with a fake `claude` (`desk/server/test/fake-claude.mjs`) that acts out sessions through the desk tools and hooks. Covers starting, asking, answering, messages, the stop gate, before/after pictures, starting parked items, permission prompts (including prompts held only in Claude Code's dialog), switching the permission mode mid-turn, context notes, backups and recovery after a restart. `host.e2e.test.ts` runs the same fake through the real Agent SDK for host sessions: the Console, slash commands, Esc, Shift+Tab, Claude Code's own questions and plan approval, a desk restart mid-turn, and the Claude Code screen's MCP and plugin calls.
 
 ```bash
 npm run typecheck
@@ -99,6 +102,6 @@ Also useful while working on the desk:
 
 ## How it fits together
 
-The web app talks only to the desk server. The desk server is the only process that opens the database: it owns the Native engine (`mcp-stdio`, one writer per database file, enforced with a pid lock in `data/`), runs the `claude` CLI, serves the seven desk tools to sessions over MCP at a per-session address, and receives their hooks. Sessions never see Native's own tools. Anything that must outlive a session is a Native record; live state (the activity line, whether the CLI says a session is working) comes from Claude Code and is never stored.
+The web app talks only to the desk server. The desk server is the only process that opens the database: it owns the Native engine (`mcp-stdio`, one writer per database file, enforced with a pid lock in `data/`), starts a session host per session (a small detached process that drives Claude Code through the Agent SDK and outlives desk restarts), runs `claude` subcommands for MCP servers, plugins and sign-in, serves the seven desk tools to sessions over MCP at a per-session address, and receives their hooks. Sessions never see Native's own tools. Anything that must outlive a session is a Native record; live state (the activity line, whether the CLI says a session is working) comes from Claude Code and is never stored.
 
 The engine is AGPL-3.0-only and runs unmodified as a separate process. Get proper advice before distributing anything built on it.
