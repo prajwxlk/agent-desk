@@ -14,6 +14,11 @@ import type { DeskView } from "./state.ts";
 import { toNoteDTO } from "./state.ts";
 import type { PermissionBroker } from "./permissions.ts";
 import { PERMISSION_MODES, type PermissionMode } from "./config.ts";
+import type { HostedSessions } from "./hosted.ts";
+import type { ConsoleEvent } from "./types.ts";
+import type { ClaudeCli } from "./claude.ts";
+import type { AlertWatcher } from "./alerts.ts";
+import { workspaceRouter } from "./workspace.ts";
 
 const wrap =
   (fn: (req: Request, res: Response) => Promise<unknown>) =>
@@ -46,11 +51,17 @@ export function apiRouter(deps: {
   engineReady: () => boolean;
   version: () => Record<string, unknown>;
   backup: () => Promise<unknown>;
+  hosted?: HostedSessions;
+  claude?: ClaudeCli;
+  alerts?: AlertWatcher;
 }) {
   const { repo, view, actions, hub } = deps;
   const r = express.Router();
   r.use(localOnly);
-  r.use(express.json({ limit: "1mb" }));
+  // Messages from the Console can carry pasted images.
+  const small = express.json({ limit: "1mb" });
+  const large = express.json({ limit: "40mb" });
+  r.use((req, res, next) => (/^\/sessions\/[^/]+\/send$/.test(req.path) ? large(req, res, next) : small(req, res, next)));
 
   r.get("/health", (_req, res) => res.json({ ok: true, engine: deps.engineReady(), ...deps.version() }));
 
@@ -67,10 +78,11 @@ export function apiRouter(deps: {
   }));
 
   r.post("/sessions", wrap(async (req, res) => {
-    const { task, projectId, place, permissionMode } = req.body ?? {};
+    const { task, projectId, place, permissionMode, runtime } = req.body ?? {};
     if (!["here", "worktree", "cloud"].includes(place)) throw new ActionError("Choose where it runs.");
     if (permissionMode !== undefined && !PERMISSION_MODES.includes(permissionMode)) throw new ActionError("Choose a permission mode.");
-    const s = await actions.startSession({ task, projectId, place, permissionMode });
+    if (runtime !== undefined && runtime !== "host" && runtime !== "bg") throw new ActionError("Run it with the session host or in the background.");
+    const s = await actions.startSession({ task, projectId, place, permissionMode, runtime });
     hub.changed({ type: "sessions" });
     res.status(201).json({ id: s.id });
   }));
@@ -78,6 +90,7 @@ export function apiRouter(deps: {
   const post = (path: string, fn: (id: string, body: any) => Promise<unknown>) =>
     r.post(path, wrap(async (req, res) => {
       const id = String(req.params.id);
+      deps.alerts?.quiet(id);
       const out = await fn(id, req.body ?? {});
       hub.changed({ type: "session", sessionId: id });
       hub.changed({ type: "sessions" });
@@ -96,6 +109,85 @@ export function apiRouter(deps: {
     if (!["allow", "deny"].includes(b.decision)) throw new ActionError("Allow or deny.");
     return actions.answerStranded(id, { behavior: b.decision, message: b.message });
   });
+
+  // ---------------------------------------------------------------- the Console: what a terminal does
+  post("/sessions/:id/send", (id, b) => actions.send(id, { text: String(b.text ?? ""), images: Array.isArray(b.images) ? b.images.filter((i: any) => /^image\/(png|jpeg|gif|webp)$/.test(i?.mediaType) && typeof i?.data === "string") : undefined }));
+  post("/sessions/:id/command", (id, b) => actions.command(id, String(b.text ?? "")));
+  post("/sessions/:id/bash", (id, b) => actions.bash(id, String(b.command ?? "")));
+  post("/sessions/:id/interrupt", (id) => actions.control(id, { op: "interrupt" }).then(() => ({ ok: true })));
+  post("/sessions/:id/model", (id, b) => actions.setModel(id, String(b.model ?? "")));
+  post("/sessions/:id/end", (id) => actions.endSession(id));
+  post("/sessions/:id/reload", (id) => actions.reload(id));
+  post("/sessions/:id/rewind", (id, b) => actions.control(id, { op: "rewindFiles", userMessageId: String(b.uuid ?? ""), dryRun: !!b.dryRun }));
+  post("/sessions/:id/mcp", async (id, b) => {
+    const name = String(b.name ?? "");
+    if (b.action === "reconnect") return actions.control(id, { op: "mcpReconnect", name });
+    if (b.action === "enable" || b.action === "disable") return actions.control(id, { op: "mcpToggle", name, enabled: b.action === "enable" });
+    throw new ActionError("Reconnect, enable or disable.");
+  });
+
+  r.get("/sessions/:id/context", wrap(async (req, res) => res.json(await actions.control(String(req.params.id), { op: "contextUsage" }))));
+  r.get("/sessions/:id/mcp", wrap(async (req, res) => res.json(await actions.control(String(req.params.id), { op: "mcpStatus" }))));
+  r.get("/sessions/:id/files", wrap(async (req, res) => res.json(await actions.files(String(req.params.id), String(req.query.q ?? "")))));
+
+  r.get("/sessions/:id/console", wrap(async (req, res) => {
+    const s = await repo.getSession(String(req.params.id));
+    if (!s) return res.status(404).json({ error: "No such session." });
+    if (!deps.hosted) return res.json([]);
+    await deps.hosted.console.ensureHistory(s.id, s.claudeSessionId, s.cwd);
+    res.json(deps.hosted.console.entries(s.id));
+  }));
+
+  r.get("/sessions/:id/console/stream", wrap(async (req, res) => {
+    const s = await repo.getSession(String(req.params.id));
+    if (!s || !deps.hosted) return res.status(404).json({ error: "No such session." });
+    const store = deps.hosted.console;
+    res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform", Connection: "keep-alive", "X-Accel-Buffering": "no" });
+    res.write("retry: 2000\n\n");
+    const send = (e: ConsoleEvent) => res.write(`data: ${JSON.stringify(e)}\n\n`);
+    // Partial text arrives many times a second: send it at most every 80 ms.
+    let partial: ConsoleEvent | null = null;
+    let timer: NodeJS.Timeout | undefined;
+    const onEntry = (id: string, entry: any) => {
+      if (id !== s.id) return;
+      if (entry.id !== "partial") return send({ op: "upsert", entry });
+      partial = { op: "upsert", entry };
+      timer ??= setTimeout(() => {
+        timer = undefined;
+        if (partial) send(partial);
+        partial = null;
+      }, 80);
+    };
+    const onRemove = (id: string, entryId: string) => {
+      if (id !== s.id) return;
+      if (entryId === "partial") partial = null;
+      send({ op: "remove", id: entryId });
+    };
+    const onReset = (id: string) => id === s.id && send({ op: "reset", entries: store.entries(s.id) });
+    store.on("entry", onEntry);
+    store.on("remove", onRemove);
+    store.on("reset", onReset);
+    const ping = setInterval(() => res.write(": ping\n\n"), 15_000);
+    req.on("close", () => {
+      clearInterval(ping);
+      if (timer) clearTimeout(timer);
+      store.off("entry", onEntry);
+      store.off("remove", onRemove);
+      store.off("reset", onReset);
+    });
+    await store.ensureHistory(s.id, s.claudeSessionId, s.cwd);
+    send({ op: "reset", entries: store.entries(s.id) });
+  }));
+
+  r.get("/sessions/:id/export", wrap(async (req, res) => {
+    const s = await repo.getSession(String(req.params.id));
+    if (!s || !deps.hosted) return res.status(404).json({ error: "No such session." });
+    await deps.hosted.console.ensureHistory(s.id, s.claudeSessionId, s.cwd);
+    const name = s.title.replace(/[^\w -]+/g, "").trim().replace(/\s+/g, "-").toLowerCase() || "session";
+    res.setHeader("Content-Type", "text/markdown; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="${name}.md"`);
+    res.send(deps.hosted.console.exportText(s.id, s.title));
+  }));
 
   // ---------------------------------------------------------------- items, shots, permissions
   r.post("/items/:id/start", wrap(async (req, res) => {
@@ -178,6 +270,25 @@ export function apiRouter(deps: {
     res.status(201).json(p);
   }));
   r.post("/pick-folder", wrap(async (_req, res) => res.json(await pickFolder())));
+
+  // ---------------------------------------------------------------- Claude Code itself: MCP, plugins, skills, account
+  if (deps.claude)
+    r.use(
+      "/claude",
+      workspaceRouter({
+        claude: deps.claude,
+        repo,
+        hub,
+        reloadPlugins: async () => {
+          let n = 0;
+          for (const s of await repo.listSessions())
+            if (s.runtime === "host" && deps.hosted?.isLive(s.id)) {
+              await deps.hosted.driver.control(s.id, { op: "reloadPlugins" }).then(() => n++, () => {});
+            }
+          return n;
+        },
+      }),
+    );
 
   // ---------------------------------------------------------------- stream, backup and dev
   r.get("/stream", (_req, res) => hub.attach(res));

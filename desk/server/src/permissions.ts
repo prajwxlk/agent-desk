@@ -24,8 +24,9 @@ interface Pending {
   dto: PermissionDTO;
   sessionId: string;
   resolve: (d: PermissionDecision | null) => void;
-  timer: NodeJS.Timeout;
+  timer?: NodeJS.Timeout;
   suggestions: unknown[];
+  key?: string;
 }
 
 /** How a `permission_suggestions` entry reads in Claude Code's dialog: "Yes, and don't ask again for curl *". */
@@ -70,15 +71,34 @@ export class PermissionBroker {
     private readonly onChange: (sessionId: string) => void = () => {},
   ) {}
 
-  request(sessionId: string, toolName: string, input: unknown, timeoutMs: number, suggestions: unknown[] = []): Promise<PermissionDecision | null> {
+  /**
+   * Hold a request until the person answers. `timeoutMs` 0 waits for good (a
+   * session host holds Claude Code's prompt as long as it takes). `key` lets the
+   * caller drop it when Claude Code moves on by itself.
+   */
+  request(
+    sessionId: string,
+    toolName: string,
+    input: unknown,
+    timeoutMs: number,
+    suggestions: unknown[] = [],
+    extra: { key?: string; askedAt?: string } = {},
+  ): Promise<PermissionDecision | null> {
     const id = randomUUID();
     const options = suggestions.map((u, i) => ({ id: i, label: suggestionLabel(u) })).filter((o): o is { id: number; label: string } => !!o.label);
-    const dto: PermissionDTO = { id, toolName, summary: summarizePermission(toolName, input), input, askedAt: new Date().toISOString(), ...(options.length ? { options } : {}) };
+    const dto: PermissionDTO = {
+      id,
+      toolName,
+      summary: summarizePermission(toolName, input),
+      input,
+      askedAt: extra.askedAt ?? new Date().toISOString(),
+      ...(options.length ? { options } : {}),
+    };
     return new Promise((resolve) => {
       const finish = (d: PermissionDecision | null) => {
         const p = this.reqs.get(id);
         if (!p) return;
-        clearTimeout(p.timer);
+        if (p.timer) clearTimeout(p.timer);
         this.reqs.delete(id);
         // One session can hold several (a resumed copy asks too): show the next one.
         this.live.update(sessionId, (l) => {
@@ -88,8 +108,8 @@ export class PermissionBroker {
         this.onChange(sessionId);
         resolve(d);
       };
-      const timer = setTimeout(() => finish(null), timeoutMs);
-      this.reqs.set(id, { dto, sessionId, resolve: finish, timer, suggestions });
+      const timer = timeoutMs > 0 ? setTimeout(() => finish(null), timeoutMs) : undefined;
+      this.reqs.set(id, { dto, sessionId, resolve: finish, timer, suggestions, key: extra.key });
       this.live.update(sessionId, (l) => {
         l.permission ??= dto;
         l.stranded = undefined;
@@ -110,6 +130,15 @@ export class PermissionBroker {
     const edited = a.input !== undefined && JSON.stringify(a.input) !== JSON.stringify(p.dto.input) ? a.input : undefined;
     p.resolve({ behavior: "allow", ...(always ? { updatedPermissions: [always] } : {}), ...(edited ? { updatedInput: edited } : {}) });
     return true;
+  }
+
+  /** Claude Code moved on without an answer (the request was cancelled). */
+  dropKey(key: string) {
+    for (const p of [...this.reqs.values()]) if (p.key === key) p.resolve(null);
+  }
+
+  hasKey(key: string): boolean {
+    return [...this.reqs.values()].some((p) => p.key === key);
   }
 
   private oldestFor(sessionId: string): Pending | undefined {

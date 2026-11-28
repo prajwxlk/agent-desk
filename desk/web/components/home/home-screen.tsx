@@ -3,13 +3,14 @@ import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { ArrowRight, FileText, LayoutGrid, Plus, Search } from "lucide-react";
+import { ArrowRight, FileText, LayoutGrid, Plus, Search, SquareTerminal } from "lucide-react";
 import type { SessionCardDTO } from "@server/types";
 import { api, useDeskMutation, useSessions } from "@/lib/api";
 import { ago, placeLabel, useNow } from "@/lib/format";
 import { useDesk } from "@/components/desk-shell";
 import { HoverPanel } from "@/components/hover-panel";
 import { MiniThumb, ProgressBar, QuestionForm } from "@/components/desk-ui";
+import { SoundToggle } from "@/components/sound-toggle";
 import { cn } from "@/lib/utils";
 
 const COLUMNS = [
@@ -44,6 +45,11 @@ export function HomeScreen() {
             <FileText className="size-4" aria-hidden="true" />
             Context
           </button>
+          <Link href="/claude" className="flex h-[34px] items-center gap-2 rounded-lg px-2 text-sm font-medium hover:bg-desk-pressed">
+            <SquareTerminal className="size-4" aria-hidden="true" />
+            Claude Code
+          </Link>
+          <SoundToggle />
         </nav>
         <div className="flex min-h-0 flex-col gap-0.5">
           <div className="flex items-center justify-between px-2 pb-1">

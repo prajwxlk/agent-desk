@@ -105,8 +105,11 @@ export function LeftPanel({ page, now, onOpenChanges }: { page: SessionPageDTO; 
 function NeedsAnswer({ page, now }: { page: SessionPageDTO; now: number }) {
   const q = page.card.question!;
   const [answered, setAnswered] = React.useState<string | null>(null);
+  // Several questions asked at once come one by one: the next one replaces this one.
+  React.useEffect(() => setAnswered(null), [q.id, q.step?.n]);
   const answer = useDeskMutation((a: string) => api.answer(page.card.id, { questionId: q.id, answer: a }), {
     onSuccess: (_o, a) => {
+      if (q.step && q.step.n < q.step.of) return toast(`You answered: ${a}.`);
       setAnswered(a);
       toast(`You answered: ${a}. The session picks up from here.`);
     },
@@ -114,11 +117,16 @@ function NeedsAnswer({ page, now }: { page: SessionPageDTO; now: number }) {
   });
   return (
     <section aria-labelledby="q" className="flex flex-col gap-3.5">
-      <Label tone={answered ? "quiet" : "needs"}>{answered ? "Answered just now" : `Needs your answer · asked ${ago(q.askedAt, now)}`}</Label>
+      <Label tone={answered ? "quiet" : "needs"}>
+        {answered ? "Answered just now" : `Needs your answer${q.step ? ` · ${q.step.n} of ${q.step.of}` : ""} · asked ${ago(q.askedAt, now)}`}
+      </Label>
       <h2 id="q" className={H}>
         {q.question}
       </h2>
       <p className={P}>{q.context}</p>
+      {q.detail && (
+        <pre className="desk-scroll m-0 max-h-[220px] overflow-auto rounded-[10px] bg-desk-fill p-3.5 font-sans text-[14px] leading-normal whitespace-pre-wrap">{q.detail}</pre>
+      )}
       {answered ? (
         <Answered head={`You answered: ${answered}`} body="The session picks up from here." />
       ) : (
@@ -284,10 +292,10 @@ function ChangeField({ onSend, pending }: { onSend: (t: string) => void; pending
 
 // ---------------------------------------------------------------- blocked, stopped, ended
 
-type PromptAnswer = { decision: "allow" | "deny"; option?: number; input?: unknown; message?: string };
+export type PromptAnswer = { decision: "allow" | "deny"; option?: number; input?: unknown; message?: string };
 
 /** A permission prompt with the choices Claude Code's own dialog gives. */
-function PermissionPrompt({
+export function PermissionPrompt({
   toolName,
   summary,
   input,

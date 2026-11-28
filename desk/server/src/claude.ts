@@ -1,5 +1,7 @@
 /**
- * The only place that runs the `claude` CLI: start, resume, stop, list, logs.
+ * The only place that runs the `claude` CLI: start, resume, stop, list, logs,
+ * and the workspace commands (`claude mcp`, `claude plugin`, `claude auth`).
+ * Sessions the desk drives live are run through the Agent SDK in host/host.ts.
  *
  * Background sessions are a research preview, so every command and JSON field
  * the desk depends on is handled here and nowhere else. Tests point
@@ -73,6 +75,10 @@ export interface ClaudeCli {
   startCloud(task: string, cwd: string, name: string): Promise<{ url?: string; output: string }>;
   /** The tool call a session waits on, from its transcript; null when its last call has a result. */
   pendingToolCall(claudeSessionId: string): Promise<{ toolName: string; input: unknown } | null>;
+  /** Any other `claude` subcommand (mcp, plugin, auth): its exit code and output. */
+  cli(args: string[], opts?: { cwd?: string; timeoutMs?: number }): Promise<RunResult>;
+  /** A command that waits on the person in a browser (`mcp login`, `auth login`): resolves when it exits. */
+  interactive(args: string[], opts?: { cwd?: string; timeoutMs?: number }): Promise<RunResult>;
 }
 
 /**
@@ -109,7 +115,33 @@ export async function pendingToolCall(claudeSessionId: string, configDir = proce
   return null;
 }
 
-interface RunResult {
+export interface McpListEntry {
+  name: string;
+  target: string;
+  status: "connected" | "needs-auth" | "failed" | "unknown";
+  statusText: string;
+}
+
+/**
+ * `claude mcp list` has no JSON output. Each server is one line:
+ *   name: https://example.com/mcp (HTTP) - ✔ Connected
+ *   name: npx -y some-server - ✘ Failed to connect
+ *   name: https://mcp.example.com - ! Needs authentication
+ */
+export function parseMcpList(out: string): McpListEntry[] {
+  const list: McpListEntry[] = [];
+  for (const raw of out.split("\n")) {
+    const line = raw.trim();
+    const m = /^(.+?):\s+(.+?)\s+-\s+(.+)$/.exec(line);
+    if (!m || /^Checking MCP/i.test(line)) continue;
+    const text = m[3]!.replace(/^[✔✓✗✘!⚠×]\s*/u, "").trim();
+    const status = /connected/i.test(text) && !/fail|not/i.test(text) ? "connected" : /auth/i.test(text) ? "needs-auth" : /fail|error/i.test(text) ? "failed" : "unknown";
+    list.push({ name: m[1]!.trim(), target: m[2]!.trim(), status, statusText: text });
+  }
+  return list;
+}
+
+export interface RunResult {
   code: number;
   stdout: string;
   stderr: string;
@@ -246,6 +278,14 @@ export class RealClaude implements ClaudeCli {
 
   pendingToolCall(claudeSessionId: string) {
     return pendingToolCall(claudeSessionId);
+  }
+
+  cli(args: string[], opts: { cwd?: string; timeoutMs?: number } = {}): Promise<RunResult> {
+    return run(this.bin, args, { cwd: opts.cwd, timeoutMs: opts.timeoutMs ?? 120_000 });
+  }
+
+  interactive(args: string[], opts: { cwd?: string; timeoutMs?: number } = {}): Promise<RunResult> {
+    return run(this.bin, args, { cwd: opts.cwd, timeoutMs: opts.timeoutMs ?? 10 * 60_000 });
   }
 
   async startCloud(task: string, cwd: string, name: string): Promise<{ url?: string; output: string }> {

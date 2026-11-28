@@ -242,6 +242,18 @@ From the official docs (hooks, agent view, CLI, permissions, MCP, env vars), res
 - Observed with Claude Code 2.1.332: `--append-system-prompt-file` works though it is not listed in `--help`; `--session-id` exists; the prompt after a `--` separator works (`claude -p … -- "Reply OK"`); `-p` with the desk's flags works end to end (§12).
 - Env vars of note: `CLAUDE_CODE_DISABLE_AGENT_VIEW`, `CLAUDE_CODE_DISABLE_BG_EXIT_HANDOFF`, `CLAUDE_CODE_DISABLE_PERMISSION_PROMPT_NOTIFY_HOOKS`.
 
+### Agent SDK and session hosts (terminal parity, M7)
+
+Researched against Agent SDK 0.3.332 (bundles Claude Code 2.1.332) and verified with the fake and a real Haiku run. Full table in `docs/terminal-parity.md`.
+
+- No documented channel gives full control of a running `--bg` session, and the SDK refuses to resume one (`session_held_by_background`). So desk-started sessions run in a session host: a detached Node process per session running one streaming-input `query()`. It survives desk restarts (`data/sessions/<id>/host.json` has pid, port and token; the desk reattaches on start).
+- Slash commands go as plain user text (`/compact focus`, `/skill args`, `/plugin:cmd`, `/mcp__server__prompt a b`); `supportedCommands()` lists what works headless. Dialog commands (`/theme`, `/hooks`, `/memory`, `/config` with no args, …) do not.
+- `canUseTool` gets every permission prompt, `AskUserQuestion` (answer with `updatedInput.answers`, keyed by question text) and `ExitPlanMode` (allow with a `setMode` update to leave plan mode). It waits as long as the desk takes.
+- `--replay-user-messages` (via `extraArgs`) echoes user messages with their uuids: needed for the Console and for `rewindFiles`.
+- With `pathToClaudeCodeExecutable` set to a `.mjs` file the SDK runs it with node; MCP servers then need `mcpServersDelivery: "argv"`.
+- Control requests used: `interrupt`, `set_permission_mode` (the SDK calls Manual `default`), `set_model`, `mcp_status`, `mcp_reconnect`, `mcp_toggle`, `get_context_usage`, `rewind_files`, `reload_plugins`.
+- `claude mcp list` has no JSON (one line per server: `name: target - ✔ Connected`); `claude plugin list --json`, `plugin marketplace list --json` and `auth status --json` do.
+
 ## 10. The desk tools (`mcp.ts`) and rules (`desk/agent/rules.md`)
 
 Served at `/mcp/<token>`, stateless streamable HTTP (`enableJsonResponse`), one McpServer per request. Every response may carry `message_from_person` (+ `note`).

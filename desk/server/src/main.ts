@@ -19,6 +19,8 @@ import { PermissionBroker } from "./permissions.ts";
 import { PlaywrightShots, type ShotService } from "./shots.ts";
 import { DeskView, LiveStore } from "./state.ts";
 import { SessionWatcher } from "./watcher.ts";
+import { HostedSessions } from "./hosted.ts";
+import { AlertWatcher } from "./alerts.ts";
 
 const log = (s: string) => console.log(`${new Date().toISOString().slice(11, 19)} ${s}`);
 
@@ -42,16 +44,25 @@ export async function startDeskServer(opts: DeskServerOptions = {}) {
   const shots = opts.shots === undefined ? new PlaywrightShots() : opts.shots;
   let server: import("node:http").Server | undefined;
   let watcher: SessionWatcher | undefined;
+  let hosted: HostedSessions | undefined;
+  let alerts: AlertWatcher | undefined;
   const hub = new EventHub();
   const live = new LiveStore();
   const permissions = new PermissionBroker(live, (id) => hub.changed({ type: "session", sessionId: id }));
 
   const shutdown = async () => {
     watcher?.stop();
+    alerts?.stop();
+    // Session hosts keep running: the next desk server finds them again.
+    hosted?.driver.detachAll();
     permissions.cancelAll();
     hub.close();
-    await new Promise<void>((res) => (server ? server.close(() => res()) : res()));
-    server?.closeAllConnections?.();
+    // Close open connections too (a hook mid-request, a stream): close() alone waits for them.
+    await new Promise<void>((res) => {
+      if (!server) return res();
+      server.close(() => res());
+      server.closeAllConnections?.();
+    });
     await shots?.close().catch(() => {});
     await engine.stop().catch(() => {});
     release();
@@ -62,11 +73,15 @@ export async function startDeskServer(opts: DeskServerOptions = {}) {
     const repo = new DeskRepo(engine);
     await repo.ensureRoots();
     const view = new DeskView(repo, live, config.permissionMode);
-    const actions = new DeskActions(repo, claude, live, config, log);
+    hosted = new HostedSessions(repo, live, permissions, log);
+    const actions = new DeskActions(repo, claude, live, config, log, hosted);
+    hosted.onTurnOver = (id) => void actions.deliverPending(id);
+    alerts = new AlertWatcher(view, hub, log);
 
     const notify = (sessionId?: string) => {
       hub.changed({ type: "sessions" });
       if (sessionId) hub.changed({ type: "session", sessionId });
+      alerts?.schedule();
     };
     repo.onChange = ({ role, id }) => (role === "context" ? hub.changed({ type: "notes" }) : notify(id));
     live.on("change", (id: string) => notify(id));
@@ -96,6 +111,9 @@ export async function startDeskServer(opts: DeskServerOptions = {}) {
         permissionMode: config.permissionMode,
         engineReady: () => engine.ready,
         backup: () => backup(engine),
+        hosted,
+        claude,
+        alerts,
         version: () => ({ engineCommit: pin.commit.slice(0, 12), surface: pin.surface, watcher: watcher?.lastError ? `failing: ${watcher.lastError}` : "ok" }),
       }),
     );
@@ -114,8 +132,22 @@ export async function startDeskServer(opts: DeskServerOptions = {}) {
       watcher = new SessionWatcher(claude, repo, live, actions, config.pollMs, log);
       watcher.start();
     }
+    // Find the session hosts that kept running while the desk was down.
+    for (const s of await repo.listSessions()) {
+      if (s.runtime !== "host" || s.lifecycle === "closed" || s.sample) continue;
+      hosted.setCwd(s.id, s.cwd);
+      const found = await hosted.driver.attach(s.id).catch(() => false);
+      if (!found)
+        live.update(s.id, (l) => {
+          l.host = { state: "exited" };
+          // Its turn was over or it closed: a message starts it again with --resume.
+          l.cli = { state: s.finishedAt ? "done" : "stopped", seenAt: Date.now() };
+          l.stateAt ??= s.updatedAt;
+        });
+    }
+    await alerts.seed().catch((e) => log(`alerts: ${e.message}`));
     log(`desk server on http://${SERVER_HOST}:${port} (engine ${pin.commit.slice(0, 12)}, ${pin.surface} surface)`);
-    return { server: server!, repo, view, actions, live, hub, tools, permissions, shutdown, port };
+    return { server: server!, repo, view, actions, live, hub, tools, permissions, hosted, alerts, shutdown, port };
   } catch (e) {
     await shutdown();
     throw e;
