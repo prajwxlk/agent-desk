@@ -6,10 +6,17 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { createHmac, randomBytes } from "node:crypto";
 import { DATA_DIR, ROOT } from "./paths.ts";
+import type { PermissionMode } from "./types.ts";
+
+export type { PermissionMode };
+export const PERMISSION_MODES: readonly PermissionMode[] = ["default", "acceptEdits", "auto", "plan", "bypassPermissions", "dontAsk", "manual"];
 
 export interface DeskConfig {
-  /** Permission mode for desk-started sessions. acceptEdits: edits run, shell commands ask. */
-  permissionMode: "default" | "acceptEdits" | "auto" | "plan" | "bypassPermissions" | "dontAsk" | "manual";
+  /**
+   * Default permission mode for desk-started sessions; New session can pick another.
+   * acceptEdits: edits run, shell commands ask.
+   */
+  permissionMode: PermissionMode;
   /** "open": Merge opens the pull request page. "gh": the desk runs `gh pr merge`. */
   merge: "open" | "gh";
   /** Model for desk-started sessions; empty uses Claude Code's default. */

@@ -64,7 +64,7 @@ export interface ClaudeCli {
   version(): Promise<string | null>;
   list(all?: boolean): Promise<AgentInfo[]>;
   startBg(o: StartOptions): Promise<{ shortId?: string; output: string }>;
-  resumeBg(claudeSessionId: string, message: string, o: ResumeOptions): Promise<{ output: string; newSessionId?: string; shortId?: string }>;
+  resumeBg(claudeSessionId: string, message: string, o: ResumeOptions): Promise<{ output: string; newSessionId?: string; shortId?: string; copy?: boolean }>;
   stop(id: string): Promise<string>;
   logs(id: string): Promise<string>;
   startCloud(task: string, cwd: string, name: string): Promise<{ url?: string; output: string }>;
@@ -102,6 +102,24 @@ function run(bin: string, args: string[], opts: { cwd?: string; timeoutMs?: numb
 
 const SHORT_ID = /\b([0-9a-f]{8})\b/;
 const UUID = /\b([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b/;
+
+/**
+ * What `claude --bg` and `claude --resume <id> --bg` print. Resuming a session
+ * that is still alive (its turn is over but it waits for the next message)
+ * starts a copy under a new id, seen on 2.1.283:
+ *
+ *   note: session 9e75ed13 is already running in the background, so this started a copy as a41ad84e. `claude attach 9e75ed13` opens the original.
+ *   backgrounded · a41ad84e
+ */
+export function parseBgOutput(out: string): { shortId?: string; copy: boolean; newSessionId?: string } {
+  const copy = /started a copy as ([0-9a-f]{8})\b/i.exec(out)?.[1];
+  const backgrounded = /backgrounded\s*·\s*([0-9a-f]{8})\b/i.exec(out)?.[1];
+  return {
+    shortId: copy ?? backgrounded ?? SHORT_ID.exec(out.replace(UUID, ""))?.[1],
+    copy: !!copy,
+    newSessionId: /note:.*?([0-9a-f]{8}-[0-9a-f-]{27})/i.exec(out)?.[1],
+  };
+}
 
 /**
  * A background session whose turn is over stays alive waiting for its next
@@ -164,7 +182,7 @@ export class RealClaude implements ClaudeCli {
     checkTrust(r, o.cwd);
     if (r.code !== 0) throw new ClaudeError(`claude --bg failed: ${(r.stderr || r.stdout).trim().slice(0, 500)}`, r.stdout + r.stderr);
     const out = r.stdout + r.stderr;
-    return { shortId: SHORT_ID.exec(out.replace(UUID, ""))?.[1], output: out };
+    return { shortId: parseBgOutput(out).shortId, output: out };
   }
 
   async resumeBg(claudeSessionId: string, message: string, o: ResumeOptions) {
@@ -173,9 +191,7 @@ export class RealClaude implements ClaudeCli {
     checkTrust(r, o.cwd);
     if (r.code !== 0) throw new ClaudeError(`claude --resume --bg failed: ${(r.stderr || r.stdout).trim().slice(0, 500)}`, r.stdout + r.stderr);
     const out = r.stdout + r.stderr;
-    // "note:" means Claude Code started a copy under a new id.
-    const note = /note:.*?([0-9a-f]{8}-[0-9a-f-]{27})/i.exec(out);
-    return { output: out, newSessionId: note?.[1], shortId: SHORT_ID.exec(out.replace(UUID, ""))?.[1] };
+    return { output: out, ...parseBgOutput(out) };
   }
 
   async stop(id: string): Promise<string> {

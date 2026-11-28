@@ -45,6 +45,8 @@ export interface SessionRow {
   prUrl?: string;
   tests?: "pass" | "fail" | "none";
   cloudUrl?: string;
+  /** `claude --permission-mode` chosen at start; unset means the desk's default. */
+  permissionMode?: string;
   startedFromItemId?: string;
   sample?: boolean;
   /** Seed only: the state the sample session is shown in when no CLI session backs it. */
@@ -289,6 +291,7 @@ export interface CreateSessionInput {
   cwd?: string;
   claudeSessionId?: string;
   shortId?: string;
+  permissionMode?: string;
   startedFromItemId?: string;
   lifecycle?: Lifecycle;
   sample?: { state: string; ago?: string; activity?: string[]; line?: string };
@@ -302,7 +305,7 @@ export interface CreateSessionInput {
 export interface SessionPatch {
   title?: string;
   lifecycle?: Lifecycle;
-  claudeSessionId?: string;
+  claudeSessionId?: string | null;
   shortId?: string;
   cwd?: string;
   deskState?: string | null;
@@ -566,6 +569,7 @@ export class DeskRepo {
       prUrl: r.f.pr_url || undefined,
       tests: (r.f.tests as any) || undefined,
       cloudUrl: r.f.cloud_url || undefined,
+      permissionMode: r.f.permission_mode || undefined,
       startedFromItemId: r.f.started_from || undefined,
       sample: r.f.sample === "true",
       sampleState: r.f.sample_state || undefined,
@@ -616,6 +620,7 @@ export class DeskRepo {
           cwd: input.cwd,
           claude_session_id: input.claudeSessionId,
           short_id: input.shortId,
+          permission_mode: input.permissionMode,
           started_from: input.startedFromItemId,
           created_at: input.createdAt,
           sample: input.sample ? true : undefined,

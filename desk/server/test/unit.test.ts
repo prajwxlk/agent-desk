@@ -6,7 +6,7 @@ import { sessionToken, verifyToken } from "../src/config.ts";
 import { columnFor, deriveState } from "../src/state.ts";
 import { summarizePermission } from "../src/permissions.ts";
 import { unwrapToolResult, EngineError } from "../src/engine.ts";
-import { normalizeAgent } from "../src/claude.ts";
+import { normalizeAgent, parseBgOutput } from "../src/claude.ts";
 
 describe("titles", () => {
   it("takes the first sentence of the task", () => {
@@ -88,5 +88,20 @@ describe("claude agents states", () => {
     expect(normalizeAgent({ id: "6e6e42d5", state: "blocked", status: "waiting", waitingFor: "permission prompt" }).state).toBe("blocked");
     expect(normalizeAgent({ id: "6e6e42d5", state: "blocked", status: "idle", waitingFor: "input needed" }).state).toBe("blocked");
     expect(normalizeAgent({ id: "6e6e42d5", state: "working", status: "busy" }).state).toBe("working");
+  });
+});
+
+describe("claude --bg output", () => {
+  it("reads the copy's short id when a resume starts a copy (2.1.283)", () => {
+    const out = [
+      "note: session 9e75ed13 is already running in the background, so this started a copy as a41ad84e. `claude attach 9e75ed13` opens the original.",
+      "backgrounded · a41ad84e",
+      "  claude attach a41ad84e    open in this terminal",
+    ].join("\n");
+    expect(parseBgOutput(out)).toEqual({ shortId: "a41ad84e", copy: true, newSessionId: undefined });
+  });
+  it("reads the short id of a plain start or resume", () => {
+    expect(parseBgOutput("backgrounded · 9e75ed13\n  claude attach 9e75ed13    open in this terminal")).toMatchObject({ shortId: "9e75ed13", copy: false });
+    expect(parseBgOutput("Started background session 1a2b3c4d\n  claude attach 1a2b3c4d")).toMatchObject({ shortId: "1a2b3c4d", copy: false });
   });
 });

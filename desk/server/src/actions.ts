@@ -7,7 +7,7 @@ import { isAbsolute, join, resolve } from "node:path";
 import { spawn } from "node:child_process";
 import type { ClaudeCli } from "./claude.ts";
 import { UntrustedFolderError } from "./claude.ts";
-import type { DeskConfig } from "./config.ts";
+import type { DeskConfig, PermissionMode } from "./config.ts";
 import { sessionToken } from "./config.ts";
 import type { DeskRepo, ItemRow, SessionRow } from "./native/repo.ts";
 import { AGENT_DIR, DATA_DIR, ROOT, SERVER_URL } from "./paths.ts";
@@ -76,7 +76,7 @@ export class DeskActions {
       settingsPath: this.writeSettings(s.id, s.place),
       mcpConfig: this.mcpConfig(s.id),
       rulesPath: join(AGENT_DIR, "rules.md"),
-      permissionMode: this.config.permissionMode,
+      permissionMode: s.permissionMode || this.config.permissionMode,
     };
   }
 
@@ -86,7 +86,14 @@ export class DeskActions {
 
   // ------------------------------------------------------------ start
 
-  async startSession(input: { task: string; projectId: string; place: "here" | "worktree" | "cloud"; title?: string; fromItemId?: string }): Promise<SessionRow> {
+  async startSession(input: {
+    task: string;
+    projectId: string;
+    place: "here" | "worktree" | "cloud";
+    permissionMode?: PermissionMode;
+    title?: string;
+    fromItemId?: string;
+  }): Promise<SessionRow> {
     const task = input.task?.trim();
     if (!task) throw new ActionError("Describe the task first.");
     const project = await this.repo.getProject(input.projectId);
@@ -113,6 +120,7 @@ export class DeskActions {
       place: input.place,
       cwd,
       claudeSessionId,
+      permissionMode: input.permissionMode,
       startedFromItemId: input.fromItemId,
     });
     this.live.update(id, (l) => (l.stateAt = new Date().toISOString()));
@@ -218,6 +226,9 @@ export class DeskActions {
       const patch: any = { deskState: null };
       if (s.finishedAt) Object.assign(patch, { finishedAt: null, lifecycle: "in_progress" });
       if (r.newSessionId && r.newSessionId !== s.claudeSessionId) patch.claudeSessionId = r.newSessionId;
+      // Claude Code started a copy and works there, while the original sits idle.
+      // Follow the copy: the watcher matches it by short id and records its full id.
+      else if (r.copy && r.shortId) patch.claudeSessionId = null;
       if (r.shortId) patch.shortId = r.shortId;
       await this.repo.updateSession(s.id, patch, "the session was resumed with your message");
       this.live.update(s.id, (l) => {

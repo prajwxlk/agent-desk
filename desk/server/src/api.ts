@@ -13,6 +13,7 @@ import { SHOTS_DIR, WEB_PORT } from "./paths.ts";
 import type { DeskView } from "./state.ts";
 import { toNoteDTO } from "./state.ts";
 import type { PermissionBroker } from "./permissions.ts";
+import { PERMISSION_MODES, type PermissionMode } from "./config.ts";
 
 const wrap =
   (fn: (req: Request, res: Response) => Promise<unknown>) =>
@@ -40,6 +41,8 @@ export function apiRouter(deps: {
   actions: DeskActions;
   hub: EventHub;
   permissions: PermissionBroker;
+  /** Permission mode a new session gets unless New session picks another. */
+  permissionMode: PermissionMode;
   engineReady: () => boolean;
   version: () => Record<string, unknown>;
   backup: () => Promise<unknown>;
@@ -54,7 +57,7 @@ export function apiRouter(deps: {
   // ---------------------------------------------------------------- sessions
   r.get("/sessions", wrap(async (_req, res) => {
     const [cards, projects] = await Promise.all([view.cards(), view.projects()]);
-    res.json({ cards, projects });
+    res.json({ cards, projects, permissionMode: deps.permissionMode });
   }));
 
   r.get("/sessions/:id", wrap(async (req, res) => {
@@ -64,9 +67,10 @@ export function apiRouter(deps: {
   }));
 
   r.post("/sessions", wrap(async (req, res) => {
-    const { task, projectId, place } = req.body ?? {};
+    const { task, projectId, place, permissionMode } = req.body ?? {};
     if (!["here", "worktree", "cloud"].includes(place)) throw new ActionError("Choose where it runs.");
-    const s = await actions.startSession({ task, projectId, place });
+    if (permissionMode !== undefined && !PERMISSION_MODES.includes(permissionMode)) throw new ActionError("Choose a permission mode.");
+    const s = await actions.startSession({ task, projectId, place, permissionMode });
     hub.changed({ type: "sessions" });
     res.status(201).json({ id: s.id });
   }));
