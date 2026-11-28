@@ -48,7 +48,10 @@ export const api = {
   removeNote: (id: string) => call(`/context/${id}`, { method: "DELETE" }),
   addProject: (b: { name?: string; mode: "new" | "clone" | "link"; url?: string; path?: string }) => call<ProjectDTO>("/projects", { method: "POST", body: JSON.stringify(b) }),
   pickFolder: () => call<{ path?: string }>("/pick-folder", { method: "POST" }),
-  permission: (id: string, decision: "allow" | "deny") => call(`/permissions/${id}`, { method: "POST", body: JSON.stringify({ decision }) }),
+  permission: (id: string, b: { decision: "allow" | "deny"; option?: number; input?: unknown; message?: string }) =>
+    call(`/permissions/${id}`, { method: "POST", body: JSON.stringify(b) }),
+  answerStranded: (id: string, b: { decision: "allow" | "deny"; message?: string }) => call(`/sessions/${id}/stranded`, { method: "POST", body: JSON.stringify(b) }),
+  setMode: (id: string, permissionMode: PermissionMode) => call<{ permissionMode: PermissionMode }>(`/sessions/${id}/mode`, { method: "POST", body: JSON.stringify({ permissionMode }) }),
 };
 
 export const keys = {

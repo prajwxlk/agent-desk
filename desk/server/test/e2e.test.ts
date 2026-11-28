@@ -211,6 +211,15 @@ describe.skipIf(!HAS_ENGINE)("desk end to end, with a fake claude", () => {
     await post(`/sessions/${id}/change`, { text: "Make it shorter." });
     await until("the change to be done", async () => transcript(short).some((x) => /Make it shorter/.test(x.resumedWith ?? "")));
     expect(agents().find((a) => a.id === short).wiring.permissionMode).toBe("auto");
+    // Switched between turns: the next resume runs in the new mode.
+    await until("the turn to end again", async () => turnOver(short) && (await card(id))?.column === "review");
+    await new Promise((r) => setTimeout(r, 1000)); // the watcher sees it idle
+    await post(`/sessions/${id}/mode`, { permissionMode: "manual" });
+    expect((await card(id))?.permissionMode).toBe("manual");
+    expect((await card(id))?.modeSwitching).toBe(false);
+    await post(`/sessions/${id}/change`, { text: "And a title." });
+    await until("the second change to be done", async () => transcript(short).some((x) => /And a title/.test(x.resumedWith ?? "")));
+    expect(agents().find((a) => a.id === short).wiring.permissionMode).toBe("manual");
     await post(`/sessions/${id}/close`);
     // Without a choice, a session gets the desk's default.
     const plain = await post("/sessions", { task: "Quick one. [scenario:finish]", projectId, place: "worktree" });
@@ -218,6 +227,33 @@ describe.skipIf(!HAS_ENGINE)("desk end to end, with a fake claude", () => {
     expect(agents().find((a) => a.id === plainShort).wiring.permissionMode).toBe(deskDefault);
     await until("Ready to review", async () => (await card(plain.id))?.column === "review");
     await post(`/sessions/${plain.id}/close`);
+  });
+
+  it("the mode switches while a turn runs, to Auto at a safe step and back to Manual", async () => {
+    const { id } = await post("/sessions", { task: "Keep busy. [scenario:slow]", projectId, place: "here", permissionMode: "acceptEdits" });
+    await until("working in Accept edits", async () => (await card(id))?.liveMode === "acceptEdits");
+    await post(`/sessions/${id}/mode`, { permissionMode: "auto" });
+    expect((await card(id))?.modeSwitching).toBe(true);
+    const short = (await until("the real session id", () => shortIdOf(id)))!;
+    await until("Auto to take", async () => {
+      const c = await card(id);
+      return c?.liveMode === "auto" && !c.modeSwitching;
+    });
+    expect(agents().find((a) => a.id === short).mode).toBe("auto");
+    // To a more permissive mode it rides on a safe step (a Read or a desk tool), with no prompt.
+    expect(transcript(short).find((x) => x.modeSwitched === "auto")?.during).toMatch(/^(Read|mcp__desk__)/);
+    expect(await api("/permissions")).toEqual([]);
+
+    // Back to a stricter mode: the next step waits for it, even a shell command,
+    // which then needs your approval as Manual would ask.
+    await post(`/sessions/${id}/mode`, { permissionMode: "manual" });
+    await until("Manual to take", async () => {
+      const c = await card(id);
+      if (c?.blocked?.permission) await post(`/permissions/${c.blocked.permission.id}`, { decision: "allow" });
+      return c?.liveMode === "manual" && !c.modeSwitching;
+    });
+    expect(agents().find((a) => a.id === short).mode).toBe("manual");
+    await post(`/sessions/${id}/stop`);
   });
 
   it("M3: a message to a working session arrives in its next tool response or hook", async () => {
@@ -289,13 +325,61 @@ describe.skipIf(!HAS_ENGINE)("desk end to end, with a fake claude", () => {
     });
     expect(perm.toolName).toBe("Bash");
     expect(perm.summary).toMatch(/npm run build/);
+    // The dialog's "Yes, and don't ask again" choice is offered too.
+    expect(perm.options).toEqual([{ id: 0, label: "Yes, and don't ask again for npm run build" }]);
     expect((await card(id))?.column).toBe("needs");
-    await post(`/permissions/${perm.id}`, { decision: "allow" });
+    // Allowed with that choice and an edited command, as "Tab to amend" does.
+    await post(`/permissions/${perm.id}`, { decision: "allow", option: 0, input: { command: "npm run build -- --quiet", description: "Build the project" } });
     const p = await until("finished", async () => {
       const pg = await sessionPage(id);
       return pg.card.column === "review" ? pg : null;
     });
     expect(p.finished?.summary).toBe("Permission was allow.");
+    const short = (await shortIdOf(id))!;
+    const decision = transcript(short).find((x) => x.permission)?.permission.hookSpecificOutput.decision;
+    expect(decision.updatedPermissions).toEqual([{ type: "addRules", rules: [{ toolName: "Bash", ruleContent: "npm run build" }], behavior: "allow", destination: "localSettings" }]);
+    expect(decision.updatedInput.command).toBe("npm run build -- --quiet");
+  });
+
+  it("a prompt only Claude Code's own dialog holds is answered from the desk", async () => {
+    const { id } = await post("/sessions", { task: "Build it. [scenario:stranded]", projectId, place: "worktree" });
+    const stranded = await until("the waiting call, read from the transcript", async () => (await card(id))?.blocked?.stranded);
+    expect(stranded).toMatchObject({ toolName: "Bash", input: { command: "npm run build" } });
+    expect(stranded.summary).toMatch(/npm run build/);
+    await post(`/sessions/${id}/stranded`, { decision: "allow" });
+    const done = await until("finished", async () => {
+      const pg = await sessionPage(id);
+      return pg.card.column === "review" ? pg : null;
+    });
+    // The approved step ran again with no second card.
+    expect(done.finished?.summary).toBe("The build ran: allow.");
+    expect(await api("/permissions")).toEqual([]);
+    await new Promise((r) => setTimeout(r, 1500)); // a few watcher polls
+    expect((await card(id))?.column).toBe("review");
+  });
+
+  it("two requests held for one session both show, one after the other", async () => {
+    const { id } = await post("/sessions", { task: "Build it. [scenario:permission]", projectId, place: "worktree" });
+    const first = await until("the first request", async () => (await card(id))?.blocked?.permission);
+    // A second request from another process of the same session (a resumed copy).
+    const settings = JSON.parse(readFileSync(join(process.env.DESK_DATA_DIR!, "sessions", id, "settings.json"), "utf8"));
+    const hookUrl = settings.hooks.PermissionRequest[0].hooks[0].url;
+    const second = fetch(hookUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ session_id: "copy", hook_event_name: "PermissionRequest", tool_name: "WebFetch", tool_input: { url: "https://example.com" } }),
+    }).then((r) => r.json());
+    await until("both held", async () => (await api<any[]>("/permissions")).filter((p) => p.sessionId === id).length === 2);
+    expect((await card(id))?.blocked?.permission?.id).toBe(first.id);
+    await post(`/permissions/${first.id}`, { decision: "allow" });
+    const next = await until("the second request on the card", async () => {
+      const p = (await card(id))?.blocked?.permission;
+      return p && p.id !== first.id ? p : null;
+    });
+    expect(next.toolName).toBe("WebFetch");
+    await post(`/permissions/${next.id}`, { decision: "deny", message: "Not that site." });
+    expect((await second).hookSpecificOutput.decision).toEqual({ behavior: "deny", message: "The person denied this in the Agent desk and said: Not that site." });
+    await until("finished", async () => (await card(id))?.column === "review");
   });
 
   it("M5: a note added on the desk is returned by the next desk_begin", async () => {

@@ -6,7 +6,10 @@
  * DESK_CLAUDE_BIN at a fake.
  */
 import { spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { readdir, readFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join } from "node:path";
 
 export interface AgentInfo {
   id?: string;
@@ -68,6 +71,42 @@ export interface ClaudeCli {
   stop(id: string): Promise<string>;
   logs(id: string): Promise<string>;
   startCloud(task: string, cwd: string, name: string): Promise<{ url?: string; output: string }>;
+  /** The tool call a session waits on, from its transcript; null when its last call has a result. */
+  pendingToolCall(claudeSessionId: string): Promise<{ toolName: string; input: unknown } | null>;
+}
+
+/**
+ * Reads the end of a session's transcript (<config dir>/projects/<folder>/<id>.jsonl):
+ * the last tool_use with no tool_result after it is the call waiting for approval.
+ */
+export async function pendingToolCall(claudeSessionId: string, configDir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude")) {
+  const root = join(configDir, "projects");
+  let file: string | undefined;
+  for (const d of await readdir(root).catch(() => [] as string[])) {
+    const f = join(root, d, `${claudeSessionId}.jsonl`);
+    if (existsSync(f)) {
+      file = f;
+      break;
+    }
+  }
+  if (!file) return null;
+  const lines = (await readFile(file, "utf8")).trimEnd().split("\n").slice(-300);
+  const answered = new Set<string>();
+  for (let i = lines.length - 1; i >= 0; i--) {
+    let j: any;
+    try {
+      j = JSON.parse(lines[i]!);
+    } catch {
+      continue;
+    }
+    const content = j?.message?.content;
+    if (!Array.isArray(content)) continue;
+    for (const c of [...content].reverse()) {
+      if (c?.type === "tool_result") answered.add(c.tool_use_id);
+      else if (c?.type === "tool_use") return answered.has(c.id) ? null : { toolName: String(c.name), input: c.input };
+    }
+  }
+  return null;
 }
 
 interface RunResult {
@@ -203,6 +242,10 @@ export class RealClaude implements ClaudeCli {
   async logs(id: string): Promise<string> {
     const r = await run(this.bin, ["logs", id], { timeoutMs: 30_000 });
     return (r.stdout || r.stderr).trim();
+  }
+
+  pendingToolCall(claudeSessionId: string) {
+    return pendingToolCall(claudeSessionId);
   }
 
   async startCloud(task: string, cwd: string, name: string): Promise<{ url?: string; output: string }> {

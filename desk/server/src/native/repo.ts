@@ -314,6 +314,7 @@ export interface SessionPatch {
   prUrl?: string | null;
   tests?: string | null;
   cloudUrl?: string | null;
+  permissionMode?: string;
   sampleState?: string | null;
 }
 
@@ -654,6 +655,7 @@ export class DeskRepo {
       pr_url: patch.prUrl,
       tests: patch.tests,
       cloud_url: patch.cloudUrl,
+      permission_mode: patch.permissionMode,
       sample_state: patch.sampleState,
     });
     if (Object.keys(f).length) args.facets = f;

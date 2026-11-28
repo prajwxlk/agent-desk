@@ -7,7 +7,7 @@
  */
 import express, { type Request, type Response } from "express";
 import { relative, isAbsolute } from "node:path";
-import { verifyToken } from "./config.ts";
+import { modeRank, normalizeMode, verifyToken, type PermissionMode } from "./config.ts";
 import type { DeskActions } from "./actions.ts";
 import type { DeskRepo, SessionRow } from "./native/repo.ts";
 import type { PermissionBroker } from "./permissions.ts";
@@ -27,9 +27,26 @@ export interface HookBody {
   last_assistant_message?: string;
   reason?: string;
   source?: string;
+  /** "default" (Manual), "acceptEdits", "auto", "plan", "dontAsk" or "bypassPermissions". */
+  permission_mode?: string;
+  /** PermissionRequest: the "don't ask again" updates Claude Code's dialog would offer. */
+  permission_suggestions?: unknown[];
 }
 
+/**
+ * How long the desk holds a PermissionRequest open: just under the hook timeout
+ * in desk/agent/settings.json (86400 s). Past it, Claude Code's own dialog takes over.
+ */
+export const PERMISSION_HOLD_MS = 86_340_000;
+
 const EDIT_TOOLS = new Set(["Edit", "MultiEdit", "Write", "NotebookEdit"]);
+
+/** Tools every mode allows: a mode switch rides on one of these with no prompt. */
+const SAFE_TOOLS = new Set(["Read", "Glob", "Grep", "LS", "NotebookRead", "TodoWrite", "ToolSearch"]);
+const isSafeTool = (name: string | undefined) => !!name && (SAFE_TOOLS.has(name) || name.startsWith("mcp__desk__"));
+
+/** After this many `setMode` answers that did not take, stop asking (bypass needs it at launch, for example). */
+const MAX_SWITCH_TRIES = 3;
 
 function rel(file: string | undefined, cwd: string | undefined): string {
   if (!file) return "";
@@ -155,8 +172,38 @@ export function hooksRouter(deps: {
     return msgs.map((m) => `Message from the person, sent from the Agent desk:\n${m.text}`).join("\n\n");
   }
 
+  /** Record the mode Claude Code reports; a pending switch is done once it reports that mode. */
+  function trackMode(s: SessionRow, reported: PermissionMode | undefined) {
+    if (!reported) return;
+    const l = live.peek(s.id);
+    const done = l?.switchTo === reported;
+    const givenUp = !!l?.switchTo && !done && (l.switchTries ?? 0) >= MAX_SWITCH_TRIES;
+    if (l?.mode === reported && !done && !givenUp) return;
+    live.update(s.id, (x) => {
+      x.mode = reported;
+      if (done || givenUp) {
+        x.switchTo = undefined;
+        x.switchTries = 0;
+      }
+    });
+  }
+
+  /** The mode to switch the session to now, if the person picked one mid-turn. */
+  function pendingSwitch(s: SessionRow, b: HookBody): PermissionMode | undefined {
+    const l = live.peek(s.id);
+    const cur = normalizeMode(b.permission_mode);
+    if (!l?.switchTo || !cur || l.switchTo === cur || (l.switchTries ?? 0) >= MAX_SWITCH_TRIES) return undefined;
+    return l.switchTo;
+  }
+
+  function setMode(s: SessionRow, mode: PermissionMode) {
+    live.update(s.id, (l) => (l.switchTries = (l.switchTries ?? 0) + 1));
+    return [{ type: "setMode", mode, destination: "session" }];
+  }
+
   async function handle(s: SessionRow, b: HookBody, ctx: HookCtx): Promise<object | void> {
     const now = new Date().toISOString();
+    trackMode(s, normalizeMode(b.permission_mode));
     switch (b.hook_event_name) {
       case "SessionStart": {
         live.update(s.id, (l) => {
@@ -250,13 +297,45 @@ export function hooksRouter(deps: {
         return;
       }
 
+      case "PreToolUse": {
+        // A mode switch reaches a running session only through a PermissionRequest
+        // answer (`setMode`), so ask for one: on a safe tool it is allowed with no
+        // prompt. Switching to a stricter mode, every step waits for it.
+        const want = pendingSwitch(s, b);
+        if (!want || !(isSafeTool(b.tool_name) || modeRank(want) < modeRank(b.permission_mode))) return;
+        return {
+          hookSpecificOutput: {
+            hookEventName: "PreToolUse",
+            permissionDecision: "ask",
+            permissionDecisionReason: `The person switched this session to ${want} mode in the Agent desk.`,
+          },
+        };
+      }
+
       case "PermissionRequest": {
-        const decision = await permissions.request(s.id, b.tool_name ?? "tool", b.tool_input, 590_000);
+        const want = pendingSwitch(s, b);
+        if (want && isSafeTool(b.tool_name))
+          return { hookSpecificOutput: { hookEventName: "PermissionRequest", decision: { behavior: "allow", updatedPermissions: setMode(s, want) } } };
+        // The re-run of a step the person approved on the desk for a stranded prompt.
+        const pre = live.peek(s.id)?.preApproved;
+        if (pre && pre.toolName === b.tool_name && pre.input === JSON.stringify(b.tool_input ?? null)) {
+          live.update(s.id, (l) => (l.preApproved = undefined));
+          return { hookSpecificOutput: { hookEventName: "PermissionRequest", decision: { behavior: "allow", ...(want ? { updatedPermissions: setMode(s, want) } : {}) } } };
+        }
+        const suggestions = Array.isArray(b.permission_suggestions) ? b.permission_suggestions : [];
+        const decision = await permissions.request(s.id, b.tool_name ?? "tool", b.tool_input, PERMISSION_HOLD_MS, suggestions);
         if (!decision) return; // fall back to Claude Code's own prompt
+        if (decision.behavior === "deny") return { hookSpecificOutput: { hookEventName: "PermissionRequest", decision: { behavior: "deny", message: decision.message } } };
+        const after = pendingSwitch(s, b);
+        const updates = [...(decision.updatedPermissions ?? []), ...(after ? setMode(s, after) : [])];
         return {
           hookSpecificOutput: {
             hookEventName: "PermissionRequest",
-            decision: decision.behavior === "allow" ? { behavior: "allow" } : { behavior: "deny", message: decision.message },
+            decision: {
+              behavior: "allow",
+              ...(decision.updatedInput !== undefined ? { updatedInput: decision.updatedInput } : {}),
+              ...(updates.length ? { updatedPermissions: updates } : {}),
+            },
           },
         };
       }

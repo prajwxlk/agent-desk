@@ -284,13 +284,97 @@ function ChangeField({ onSend, pending }: { onSend: (t: string) => void; pending
 
 // ---------------------------------------------------------------- blocked, stopped, ended
 
+type PromptAnswer = { decision: "allow" | "deny"; option?: number; input?: unknown; message?: string };
+
+/** A permission prompt with the choices Claude Code's own dialog gives. */
+function PermissionPrompt({
+  toolName,
+  summary,
+  input,
+  options,
+  pending,
+  onAnswer,
+  footnote,
+}: {
+  toolName: string;
+  summary: string;
+  input: unknown;
+  options?: Array<{ id: number; label: string }>;
+  pending: boolean;
+  onAnswer: (a: PromptAnswer) => void;
+  footnote?: string;
+}) {
+  const inp = (input ?? {}) as Record<string, unknown>;
+  const shown = String(inp.command ?? inp.file_path ?? inp.url ?? JSON.stringify(input, null, 2));
+  // Only a card the desk holds can carry an edited command (Claude Code's "Tab to amend").
+  const editable = toolName === "Bash" && typeof inp.command === "string" && !footnote;
+  const [editing, setEditing] = React.useState(false);
+  const [command, setCommand] = React.useState(shown);
+  const [note, setNote] = React.useState("");
+  const edited = editing && command.trim() && command !== shown ? { ...inp, command } : undefined;
+  return (
+    <>
+      <p className={P}>The session {summary.replace(/: .*/, "")}:</p>
+      {editing ? (
+        <textarea
+          aria-label="Command"
+          autoFocus
+          onFocus={(e) => e.currentTarget.setSelectionRange(e.currentTarget.value.length, e.currentTarget.value.length)}
+          value={command}
+          onChange={(e) => setCommand(e.target.value)}
+          rows={Math.min(8, command.split("\n").length + 1)}
+          className="resize-y rounded-[10px] border border-desk-input p-3.5 font-mono text-[13px] leading-normal outline-none focus-visible:border-desk-strong focus-visible:ring-[3px] focus-visible:ring-ring/40"
+        />
+      ) : (
+        <pre className="m-0 overflow-auto rounded-[10px] bg-desk-fill p-3.5 font-mono text-[13px] leading-normal whitespace-pre-wrap">{shown}</pre>
+      )}
+      <div className="flex flex-col gap-2">
+        <div className="flex flex-wrap gap-2">
+          <FilledButton onClick={() => onAnswer({ decision: "allow", input: edited })} disabled={pending}>
+            {edited ? "Allow edited command" : "Allow"}
+          </FilledButton>
+          {options?.map((o) => (
+            <OutlineButton key={o.id} onClick={() => onAnswer({ decision: "allow", option: o.id, input: edited })} disabled={pending} className="h-auto min-h-9 py-1.5 text-left">
+              {o.label}
+            </OutlineButton>
+          ))}
+          {editable && !editing && <OutlineButton onClick={() => setEditing(true)}>Edit command</OutlineButton>}
+        </div>
+        <form
+          className="flex gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            onAnswer({ decision: "deny", message: note.trim() || undefined });
+          }}
+        >
+          <input
+            aria-label="What to do instead"
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            placeholder="No, and tell it what to do instead (optional)"
+            className="h-9 min-w-0 flex-1 rounded-lg border border-desk-input px-3 text-sm outline-none placeholder:text-desk-quiet focus-visible:border-desk-strong focus-visible:ring-[3px] focus-visible:ring-ring/40"
+          />
+          <OutlineButton type="submit" disabled={pending}>
+            Deny
+          </OutlineButton>
+        </form>
+      </div>
+      {footnote && <p className="m-0 text-[13px] leading-normal text-desk-quiet">{footnote}</p>}
+    </>
+  );
+}
+
 function Blocked({ page, now }: { page: SessionPageDTO; now: number }) {
   const c = page.card;
   const b = c.blocked;
   const retry = useDeskMutation(() => api.retry(c.id), { onSuccess: () => toast("Trying again."), onError: (e) => toast.error(e.message) });
   const close = useDeskMutation(() => api.close(c.id), { onSuccess: () => toast("Closed. It leaves Home; nothing was deleted."), onError: (e) => toast.error(e.message) });
-  const decide = useDeskMutation((d: "allow" | "deny") => api.permission(b!.permission!.id, d), {
-    onSuccess: (_o, d) => toast(d === "allow" ? "Allowed. The session carries on." : "Denied. The session is told why."),
+  const decide = useDeskMutation((a: PromptAnswer) => api.permission(b!.permission!.id, a), {
+    onSuccess: (_o, a) => toast(a.decision === "allow" ? "Allowed. The session carries on." : "Denied. The session is told why."),
+    onError: (e) => toast.error(e.message),
+  });
+  const answerStranded = useDeskMutation((a: PromptAnswer) => api.answerStranded(c.id, { decision: a.decision, message: a.message }), {
+    onSuccess: (_o, a) => toast(a.decision === "allow" ? "Allowed. The session resumes and runs it." : "Denied. The session resumes without it."),
     onError: (e) => toast.error(e.message),
   });
   const copy = (cmd: string) => {
@@ -302,27 +386,33 @@ function Blocked({ page, now }: { page: SessionPageDTO; now: number }) {
   let body: React.ReactNode = null;
   let actions: React.ReactNode = null;
   if (b?.kind === "permission" && b.permission) {
-    const input = b.permission.input as any;
     head = b.permission.toolName === "Bash" ? "Run this command?" : `Allow ${b.permission.toolName}?`;
     body = (
-      <>
-        <p className={P}>The session {b.permission.summary.replace(/: .*/, "")}:</p>
-        <pre className="m-0 overflow-auto rounded-[10px] bg-desk-fill p-3.5 font-mono text-[13px] leading-normal whitespace-pre-wrap">
-          {input?.command ?? input?.file_path ?? input?.url ?? JSON.stringify(input, null, 2)}
-        </pre>
-      </>
+      <PermissionPrompt
+        key={b.permission.id}
+        toolName={b.permission.toolName}
+        summary={b.permission.summary}
+        input={b.permission.input}
+        options={b.permission.options}
+        pending={decide.isPending}
+        onAnswer={(a) => decide.mutate(a)}
+      />
     );
-    actions = (
-      <div className="flex gap-2">
-        <FilledButton onClick={() => decide.mutate("allow")} disabled={decide.isPending}>
-          Allow
-        </FilledButton>
-        <OutlineButton onClick={() => decide.mutate("deny")} disabled={decide.isPending}>
-          Deny
-        </OutlineButton>
-      </div>
+  } else if (b?.kind === "permission" && b.stranded) {
+    head = b.stranded.toolName === "Bash" ? "Run this command?" : `Allow ${b.stranded.toolName}?`;
+    body = (
+      <PermissionPrompt
+        key={JSON.stringify(b.stranded.input)}
+        toolName={b.stranded.toolName}
+        summary={b.stranded.summary}
+        input={b.stranded.input}
+        pending={answerStranded.isPending}
+        onAnswer={(a) => answerStranded.mutate(a)}
+        footnote="Claude Code holds this in its own dialog, for example because the desk restarted while it waited. Answering here stops the session and resumes it with your answer."
+      />
     );
   } else if (b?.kind === "permission" || b?.kind === "input") {
+    // Claude Code's dialog holds it and the desk could not read what it waits on.
     head = b.kind === "permission" ? "Approve in the terminal" : "It is waiting for input";
     body = (
       <p className={P}>

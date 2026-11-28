@@ -133,6 +133,11 @@ export interface BlockedDTO {
   /** Command to copy when the answer must be given in a terminal. */
   command?: string;
   permission?: PermissionDTO;
+  /**
+   * A prompt only Claude Code's own dialog holds (the desk restarted while it
+   * waited, for example). Answered from the desk by stopping and resuming the session.
+   */
+  stranded?: StrandedDTO;
 }
 
 export interface PermissionDTO {
@@ -141,6 +146,14 @@ export interface PermissionDTO {
   summary: string;
   input: unknown;
   askedAt: string;
+  /** "Yes, and don't ask again for …" choices, as Claude Code's dialog offers them. */
+  options?: Array<{ id: number; label: string }>;
+}
+
+export interface StrandedDTO {
+  toolName: string;
+  summary: string;
+  input: unknown;
 }
 
 export interface SessionCardDTO {
@@ -175,6 +188,12 @@ export interface SessionCardDTO {
   prUrl?: string;
   claudeId?: string;
   cloudUrl?: string;
+  /** The permission mode picked for this session, or the desk's default. Not for cloud sessions. */
+  permissionMode?: PermissionMode;
+  /** The mode Claude Code last reported in a hook, when known. */
+  liveMode?: PermissionMode;
+  /** A mode picked mid-turn, waiting for the session's next step. */
+  modeSwitching?: boolean;
 }
 
 export interface SessionPageDTO {

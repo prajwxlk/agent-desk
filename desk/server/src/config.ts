@@ -11,6 +11,29 @@ import type { PermissionMode } from "./types.ts";
 export type { PermissionMode };
 export const PERMISSION_MODES: readonly PermissionMode[] = ["default", "acceptEdits", "auto", "plan", "bypassPermissions", "dontAsk", "manual"];
 
+/** Claude Code's hooks report Manual as "default"; the desk calls it "manual", as `--permission-mode` does. */
+export function normalizeMode(m: string | undefined): PermissionMode | undefined {
+  if (!m) return undefined;
+  return (m === "default" ? "manual" : m) as PermissionMode;
+}
+
+/** Lower is stricter. */
+export function modeRank(m: string | undefined): number {
+  switch (normalizeMode(m)) {
+    case "plan":
+    case "dontAsk":
+      return 0;
+    case "acceptEdits":
+      return 2;
+    case "auto":
+      return 3;
+    case "bypassPermissions":
+      return 4;
+    default:
+      return 1;
+  }
+}
+
 export interface DeskConfig {
   /**
    * Default permission mode for desk-started sessions; New session can pick another.

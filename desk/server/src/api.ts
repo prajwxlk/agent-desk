@@ -91,6 +91,11 @@ export function apiRouter(deps: {
   post("/sessions/:id/stop", (id) => actions.stop(id));
   post("/sessions/:id/close", (id) => actions.close(id));
   post("/sessions/:id/retry", (id) => actions.retry(id));
+  post("/sessions/:id/mode", (id, b) => actions.setMode(id, b.permissionMode));
+  post("/sessions/:id/stranded", (id, b) => {
+    if (!["allow", "deny"].includes(b.decision)) throw new ActionError("Allow or deny.");
+    return actions.answerStranded(id, { behavior: b.decision, message: b.message });
+  });
 
   // ---------------------------------------------------------------- items, shots, permissions
   r.post("/items/:id/start", wrap(async (req, res) => {
@@ -127,9 +132,9 @@ export function apiRouter(deps: {
 
   r.get("/permissions", (_req, res) => res.json(deps.permissions.pending()));
   r.post("/permissions/:id", wrap(async (req, res) => {
-    const decision = req.body?.decision;
+    const { decision, message, option, input } = req.body ?? {};
     if (!["allow", "deny"].includes(decision)) throw new ActionError("Allow or deny.");
-    const ok = deps.permissions.decide(String(req.params.id), decision, req.body?.message);
+    const ok = deps.permissions.decide(String(req.params.id), { behavior: decision, message, option: typeof option === "number" ? option : undefined, input });
     if (!ok) throw new ActionError("That request was already answered or timed out.", 409);
     hub.changed({ type: "sessions" });
     res.json({ ok: true });

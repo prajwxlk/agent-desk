@@ -30,9 +30,13 @@ npm run desk:seed
 
 1. On Home, click **+** next to Projects (or **New project** in the New session dialog). Start a fresh repo in `projects/`, clone a URL into it, or link a folder anywhere on disk.
 2. **Claude Code must trust the project folder once.** The first time, run `claude` in that folder and accept the trust prompt. If you forget, the session shows under Needs you with the command to copy and a **Try again** button.
-3. **New session**: describe the task, pick the project and where it runs. *Here* edits the folder directly; *New worktree* lets Claude Code move into `.claude/worktrees/` before editing; *Cloud* launches `claude --cloud` and links out (cloud sessions cannot report to a desk on your machine). *Permissions* picks *Ask for commands* (`acceptEdits`) or *Auto* (`auto`: Claude Code approves safe steps itself), kept for the life of the session.
+3. **New session**: describe the task, pick the project and where it runs. *Here* edits the folder directly; *New worktree* lets Claude Code move into `.claude/worktrees/` before editing; *Cloud* launches `claude --cloud` and links out (cloud sessions cannot report to a desk on your machine). *Permission mode* picks *Manual*, *Accept edits* or *Auto*, as in Claude Code.
 
 The session appears under Running with its live activity line, moves to Needs you when it asks something, and to Ready to review when it calls `desk_finish`.
+
+**Permission mode on a running session.** The *Mode* menu on a session's page switches it at any time, as Shift+Tab does in Claude Code. During a turn the switch reaches the session at its next step (a switch to a stricter mode makes that next step wait for you); between turns it applies when the session next runs.
+
+**Permission prompts.** Every prompt Claude Code would show in its dialog shows under Needs you with the dialog's choices: *Allow*, *Yes, and don't ask again for …*, *Edit command*, and *Deny* with a note on what to do instead. The desk holds a prompt for up to 24 hours. If Claude Code's own dialog holds it (the desk restarted while it waited, for example), the desk reads the waiting step from the transcript and still offers Allow and Deny: answering stops the session and resumes it with your answer.
 
 ## Where things live
 
@@ -62,7 +66,7 @@ agent-desk/
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `permissionMode` | `acceptEdits` | Default permission mode for desk-started sessions; New session can pick *Auto* instead. Edits run; shell commands ask, and you answer under Needs you. `auto` or `bypassPermissions` stop fewer times. |
+| `permissionMode` | `acceptEdits` | Default permission mode for new sessions; New session and the session page can pick another. Edits run; shell commands ask, and you answer under Needs you. `auto` or `bypassPermissions` stop fewer times. Auto needs a model that supports it (not Haiku); otherwise Claude Code runs the session in Manual. |
 | `merge` | `open` | **Merge the pull request** opens the PR page. Set `gh` to have the desk run `gh pr merge`. |
 | `model` | (Claude Code's default) | Model for desk-started sessions, for example `sonnet`. |
 | `pollMs` | `2000` | How often the desk reads `claude agents --json`. |
@@ -81,7 +85,7 @@ Writes `data/backups/<time>/` with a verified single-file snapshot of the databa
 npm test
 ```
 
-Runs unit tests and end-to-end tests: the real desk server and Native engine on a throwaway database, with a fake `claude` (`desk/server/test/fake-claude.mjs`) that acts out sessions through the desk tools and hooks. Covers starting, asking, answering, messages, the stop gate, before/after pictures, starting parked items, permission prompts, context notes, backups and recovery after a restart.
+Runs unit tests and end-to-end tests: the real desk server and Native engine on a throwaway database, with a fake `claude` (`desk/server/test/fake-claude.mjs`) that acts out sessions through the desk tools and hooks. Covers starting, asking, answering, messages, the stop gate, before/after pictures, starting parked items, permission prompts (including prompts held only in Claude Code's dialog), switching the permission mode mid-turn, context notes, backups and recovery after a restart.
 
 ```bash
 npm run typecheck
