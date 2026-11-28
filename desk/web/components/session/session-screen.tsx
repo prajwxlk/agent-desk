@@ -118,7 +118,7 @@ export function SessionScreen({ id }: { id: string }) {
       </header>
 
       <div className="desk-scroll flex min-h-0 flex-1 items-start gap-14 overflow-auto px-10 pt-9 pb-8 max-[860px]:flex-col [@media(max-height:860px)]:pt-6 [@media(max-height:860px)]:pb-5">
-        <div className="flex min-w-0 flex-[0_1_580px] flex-col">
+        <div className="flex min-w-0 flex-[0_1_580px] flex-col max-[860px]:w-full">
           <LeftPanel page={page} now={now} onOpenChanges={() => setDlg("changes")} />
         </div>
         <div className="ml-auto flex max-w-[660px] min-w-0 flex-1 flex-col gap-[26px] max-[860px]:ml-0 max-[860px]:w-full [@media(max-height:860px)]:gap-4">
@@ -208,12 +208,37 @@ function ChangeRow({ item }: { item: ItemDTO }) {
   const strong = k === "wait" || k === "run";
   return (
     <li className="border-t border-desk-line">
-      <div className="flex min-h-[33px] items-center gap-2.5 px-1.5 text-sm">
-        <StatusDot kind={k} />
-        <span className={cn("min-w-0 flex-1", strong && "font-semibold")}>{item.title}</span>
-        <span className={cn("flex-none text-[13px]", k === "wait" ? "text-needs-ink" : "text-desk-quiet")}>{item.note}</span>
+      <div className="flex items-start gap-2.5 px-1.5 py-1.5 text-sm">
+        <RowDot kind={k} />
+        <TitleAndNote title={item.title} note={item.note} strong={strong} noteClass={k === "wait" ? "text-needs-ink" : undefined} />
       </div>
     </li>
+  );
+}
+
+/** The dot, centred on the title's first line. */
+function RowDot({ kind }: { kind: ReturnType<typeof dotKind> }) {
+  return (
+    <span className="flex h-5 flex-none items-center">
+      <StatusDot kind={kind} />
+    </span>
+  );
+}
+
+/**
+ * A row's title and note. The title keeps a readable width; a note that does not
+ * fit beside it moves under it, up to two lines (the full note on hover).
+ */
+function TitleAndNote({ title, note, strong, noteClass }: { title: string; note?: string; strong?: boolean; noteClass?: string }) {
+  return (
+    <span className="flex min-w-0 flex-1 flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+      <span className={cn("min-w-0 flex-[1_1_14rem] leading-5 [overflow-wrap:anywhere]", strong && "font-semibold")}>{title}</span>
+      {note && (
+        <span title={note} className={cn("line-clamp-2 max-w-full min-w-0 flex-[0_1_auto] text-[13px] leading-[18px] [overflow-wrap:anywhere]", noteClass ?? "text-desk-quiet")}>
+          {note}
+        </span>
+      )}
+    </span>
   );
 }
 
@@ -245,20 +270,19 @@ function StartableRow({ item, onSeeChange }: { item: ItemDTO; onSeeChange: () =>
           <button
             type="button"
             className={cn(
-              "flex min-h-[33px] w-full cursor-pointer items-center gap-2.5 rounded-md px-1.5 text-left text-sm hover:bg-desk-fill",
+              "flex w-full cursor-pointer items-start gap-2.5 rounded-md px-1.5 py-1.5 text-left text-sm hover:bg-desk-fill",
               open && "bg-desk-fill",
             )}
           >
-            <StatusDot kind={k} />
-            <span className="min-w-0 flex-1">{item.title}</span>
-            {item.note && <span className="flex-none text-[13px] text-desk-quiet">{item.note}</span>}
+            <RowDot kind={k} />
+            <TitleAndNote title={item.title} note={item.note} />
             {startable && (
-              <span className="inline-flex flex-none items-center gap-[5px] text-[13px] font-medium">
+              <span className="inline-flex h-5 flex-none items-center gap-[5px] text-[13px] font-medium">
                 <Play className="size-[11px] fill-current" aria-hidden="true" />
                 Start
               </span>
             )}
-            {item.startedSessionId && <span className="flex-none text-[13px] text-desk-quiet">Started</span>}
+            {item.startedSessionId && <span className="flex h-5 flex-none items-center text-[13px] text-desk-quiet">Started</span>}
           </button>
         }
       >
@@ -411,9 +435,9 @@ function Rows({ rows }: { rows: Array<{ name: string; note: string; key?: string
   return (
     <ul className="m-0 flex list-none flex-col p-0 text-sm">
       {rows.map((r, i) => (
-        <li key={r.key ?? i} className="flex min-h-[30px] items-center justify-between gap-3 border-t border-desk-line py-[7px]">
-          <span className="min-w-0">{r.name}</span>
-          <span className="flex-none text-[13px] text-desk-quiet">{r.note}</span>
+        <li key={r.key ?? i} className="flex min-h-[30px] flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 border-t border-desk-line py-[7px]">
+          <span className="min-w-0 flex-[1_1_14rem] [overflow-wrap:anywhere]">{r.name}</span>
+          <span className="max-w-full min-w-0 flex-[0_1_auto] text-[13px] text-desk-quiet [overflow-wrap:anywhere]">{r.note}</span>
         </li>
       ))}
     </ul>
