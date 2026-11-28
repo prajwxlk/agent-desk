@@ -24,7 +24,10 @@ export interface AgentInfo {
 export interface StartOptions {
   cwd: string;
   prompt: string;
-  /** UUID the desk chose; passed with --session-id so hooks map straight to the desk record. */
+  /**
+   * UUID the desk chose, passed with --session-id. `--bg` ignores it (2.1.283)
+   * and picks its own; the watcher records the real one once it sees the session.
+   */
   sessionId: string;
   name: string;
   settingsPath: string;
@@ -100,6 +103,17 @@ function run(bin: string, args: string[], opts: { cwd?: string; timeoutMs?: numb
 const SHORT_ID = /\b([0-9a-f]{8})\b/;
 const UUID = /\b([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b/;
 
+/**
+ * A background session whose turn is over stays alive waiting for its next
+ * message, and `claude agents` reports it as `state: "blocked", status: "idle"`
+ * (seen on 2.1.283), the same state as a session held by a dialog. Without
+ * `waitingFor` nothing holds it: the turn is over, so call it done.
+ */
+export function normalizeAgent(a: AgentInfo): AgentInfo {
+  if (a.state === "blocked" && a.status === "idle" && !a.waitingFor) return { ...a, state: "done" };
+  return a;
+}
+
 function checkTrust(r: RunResult, cwd: string) {
   const all = r.stdout + r.stderr;
   if (/Workspace not trusted/i.test(all)) throw new UntrustedFolderError(cwd);
@@ -123,7 +137,7 @@ export class RealClaude implements ClaudeCli {
     if (start < 0) return [];
     try {
       const arr = JSON.parse(text.slice(start));
-      return Array.isArray(arr) ? arr : [];
+      return Array.isArray(arr) ? arr.map(normalizeAgent) : [];
     } catch {
       return [];
     }

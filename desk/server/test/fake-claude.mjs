@@ -7,6 +7,10 @@
  * State lives in $FAKE_CLAUDE_DIR (agents.json, logs, transcripts).
  * The scenario is picked by a "[scenario:name]" tag in the prompt.
  *
+ * Like Claude Code 2.1.283, `--bg` ignores --session-id and picks its own id
+ * (the short id is its first 8 characters), and a session whose turn is over
+ * shows in `agents` as blocked and idle. No SessionStart hook on a fresh start.
+ *
  *   ask (default)     plan, edit, ask a question, stop; on resume finish
  *   finish            plan, edit, finish
  *   skip-finish       plan, edit, stop without reporting (the gate sends it back once)
@@ -18,7 +22,7 @@
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync } from "node:fs";
 import { join } from "node:path";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 
 const DIR = process.env.FAKE_CLAUDE_DIR || join(process.cwd(), ".fake-claude");
 mkdirSync(DIR, { recursive: true });
@@ -124,9 +128,11 @@ if (args.includes("--bg")) {
     }
     update(a.id, { state: "working", status: "busy", prompt: prompt(args), wiring });
   } else {
+    const sessionId = randomUUID();
     a = {
-      id: randomBytes(4).toString("hex"),
-      sessionId: flag(args, "--session-id"),
+      id: sessionId.slice(0, 8),
+      sessionId,
+      requestedSessionId: flag(args, "--session-id"),
       name: flag(args, "--name"),
       cwd: process.cwd(),
       kind: "background",
@@ -226,9 +232,11 @@ async function runScenario(id, resumed) {
     }
     return { blocked: true };
   };
-  const end = (state = "done") => update(id, { state, status: "idle", runner: undefined });
+  const end = () => update(id, { state: "blocked", status: "idle", runner: undefined });
 
-  await hook("SessionStart", { source: resumed ? "resume" : "startup" });
+  // On a real `--bg` start (2.1.283) no SessionStart reached the desk, so the
+  // desk learns the real session id from `claude agents`. Send it on resume only.
+  if (resumed) await hook("SessionStart", { source: "resume" });
   if (resumed) {
     note({ resumedWith: a.prompt });
     await pause(speed);

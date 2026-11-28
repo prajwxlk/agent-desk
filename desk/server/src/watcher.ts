@@ -74,6 +74,12 @@ export class SessionWatcher {
         }
         continue;
       }
+      // `--bg` ignores the desk's --session-id, so the first match is by short id:
+      // record the real ids, which resume needs.
+      const ids: { shortId?: string; claudeSessionId?: string } = {};
+      if (a.id && a.id !== s.shortId) ids.shortId = a.id;
+      if (a.sessionId && a.sessionId !== s.claudeSessionId) ids.claudeSessionId = a.sessionId;
+      if (ids.shortId || ids.claudeSessionId) await this.repo.updateSession(s.id, ids, "record the background session's ids");
       const prev = this.live.peek(s.id)?.cli;
       const state = (a.state as CliState | undefined) ?? (a.status === "busy" ? "working" : a.status === "waiting" ? "blocked" : prev?.state);
       const changed = prev?.state !== state || prev?.status !== a.status || prev?.waitingFor !== a.waitingFor;
@@ -89,7 +95,6 @@ export class SessionWatcher {
         l.stateAt = new Date().toISOString();
         if (state === "working") l.stoppedIdle = false;
       });
-      if (a.id && a.id !== s.shortId) await this.repo.updateSession(s.id, { shortId: a.id }, "record the background session's short id");
       // A session whose turn is over can take queued messages, including the
       // first time the desk sees it after a restart.
       if (turnOver) void this.actions.deliverPending(s.id);

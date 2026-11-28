@@ -49,7 +49,16 @@ const transcript = (claudeShort: string) =>
     .trim()
     .split("\n")
     .map((l) => JSON.parse(l));
-const shortIdOf = (claudeSessionId: string) => JSON.parse(readFileSync(join(FAKE_DIR, "agents.json"), "utf8")).find((a: any) => a.sessionId === claudeSessionId)?.id;
+const agents = (): any[] => JSON.parse(readFileSync(join(FAKE_DIR, "agents.json"), "utf8"));
+/** The fake's short id for a desk session, through the Claude session id the desk recorded. */
+const shortIdOf = async (deskId: string): Promise<string | undefined> => {
+  const claudeId = (await sessionPage(deskId)).card.claudeId;
+  return agents().find((a) => a.sessionId === claudeId)?.id;
+};
+const turnOver = (short: string | undefined) => {
+  const a = agents().find((x) => x.id === short);
+  return a?.state === "blocked" && a.status === "idle";
+};
 
 let projectId = "";
 
@@ -113,8 +122,16 @@ describe.skipIf(!HAS_ENGINE)("desk end to end, with a fake claude", () => {
     expect(p1.suggested[0]?.title).toBe("Add a contributing guide");
     expect(p1.filesChanged).toBeGreaterThan(0);
 
-    // Answer it; the desk resumes the session with the answer.
-    await until("the fake session to end its turn", async () => (await card(id))?.state === "asking" && shortIdOf(running.card.claudeId!));
+    // The desk recorded the id Claude Code picked, not the one it passed.
+    const short = await until("the desk to record the real session id", () => shortIdOf(id));
+    const agent = agents().find((a) => a.id === short);
+    expect(agent.requestedSessionId).toBeTruthy();
+    expect(agent.sessionId).not.toBe(agent.requestedSessionId);
+
+    // Answer it once the turn is over and the watcher has seen it blocked and
+    // idle: the desk resumes the session with the answer.
+    await until("the fake session to end its turn", async () => (await card(id))?.state === "asking" && turnOver(short));
+    await new Promise((r) => setTimeout(r, 1000));
     await post(`/sessions/${id}/answer`, { answer: "Friendly" });
     const done = await until("Ready to review", async () => {
       const c = await card(id);
@@ -125,20 +142,17 @@ describe.skipIf(!HAS_ENGINE)("desk end to end, with a fake claude", () => {
     expect(p2.answers[0]?.answer).toBe("Friendly");
     // The answer reaches the session either by resume (it had ended its turn) or,
     // if it was still finishing its turn, through the Stop hook.
-    const t = transcript(shortIdOf(running.card.claudeId!));
+    const t = transcript(short!);
     const viaResume = t.find((x) => x.resumedWith)?.resumedWith ?? "";
-    const viaStop = t.filter((x) => x.hook === "Stop").map((x) => x.out?.reason ?? "").join(" ");
-    const viaAsk = t.find((x) => x.answeredInAsk)?.answeredInAsk ?? "";
-    expect(`${viaResume} ${viaStop} ${viaAsk}`).toMatch(/answered your question "Formal or friendly tone for the README\?": Friendly/);
+    expect(viaResume).toMatch(/answered your question "Formal or friendly tone for the README\?": Friendly/);
     expect(t.filter((x) => x.gate && /without reporting/.test(x.gate))).toHaveLength(0);
   });
 
   it("M3: Ask for a change reopens a finished session, and Close takes it off Home", async () => {
     const { id } = await post("/sessions", { task: "Quick one. [scenario:finish]", projectId, place: "worktree" });
     await until("Ready to review", async () => (await card(id))?.column === "review");
-    const s = await sessionPage(id);
-    const short = shortIdOf(s.card.claudeId!);
-    await until("the turn to end", async () => JSON.parse(readFileSync(join(FAKE_DIR, "agents.json"), "utf8")).find((a: any) => a.id === short)?.state === "done");
+    const short = (await shortIdOf(id))!;
+    await until("the turn to end", async () => turnOver(short));
     await post(`/sessions/${id}/change`, { text: "Make it shorter." });
     expect((await sessionPage(id)).card.state).not.toBe("finished");
     await until("the change to be done", async () => {
@@ -155,8 +169,7 @@ describe.skipIf(!HAS_ENGINE)("desk end to end, with a fake claude", () => {
     await until("working", async () => (await card(id))?.state === "working" && (await sessionPage(id)).changes.length > 0);
     const r = await post(`/sessions/${id}/message`, { text: "Please also mention the licence." });
     expect(r.queued).toBe(true);
-    const s = await sessionPage(id);
-    const short = shortIdOf(s.card.claudeId!);
+    const short = (await until("the real session id", () => shortIdOf(id)))!;
     await until("the message to reach the session", async () =>
       transcript(short).some((x) => JSON.stringify(x.out ?? "").includes("Please also mention the licence")),
     );
@@ -170,8 +183,7 @@ describe.skipIf(!HAS_ENGINE)("desk end to end, with a fake claude", () => {
       const c = await card(id);
       return c?.column === "review" ? c : null;
     });
-    const s = await sessionPage(id);
-    const t = transcript(shortIdOf(s.card.claudeId!));
+    const t = transcript((await shortIdOf(id))!);
     const gates = t.filter((x) => x.gate);
     expect(gates.length).toBe(1);
     expect(gates[0].gate).toMatch(/without reporting/);
@@ -191,7 +203,7 @@ describe.skipIf(!HAS_ENGINE)("desk end to end, with a fake claude", () => {
     const img = await fetch(`${BASE}${pair.after!.url}`);
     expect(img.headers.get("content-type")).toBe("image/png");
     expect((await img.arrayBuffer()).byteLength).toBeGreaterThan(1000);
-    const gates = transcript(shortIdOf(p.card.claudeId!)).filter((x) => x.gate);
+    const gates = transcript((await shortIdOf(p.card.id))!).filter((x) => x.gate);
     expect(gates.length).toBe(1);
     expect(gates[0].gate).toMatch(/no after picture/);
   });
@@ -238,7 +250,7 @@ describe.skipIf(!HAS_ENGINE)("desk end to end, with a fake claude", () => {
       const pg = await sessionPage(id);
       return pg.card.column === "review" ? pg : null;
     });
-    const notes = transcript(shortIdOf(p.card.claudeId!)).find((x) => x.contextNotes)?.contextNotes ?? [];
+    const notes = transcript((await shortIdOf(p.card.id))!).find((x) => x.contextNotes)?.contextNotes ?? [];
     expect(notes.map((n: any) => n.body)).toEqual(expect.arrayContaining(["Always use British spelling.", "Test site: the brand colour is blue."]));
     expect(p.notes.length).toBe(2);
   });

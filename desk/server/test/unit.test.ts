@@ -6,6 +6,7 @@ import { sessionToken, verifyToken } from "../src/config.ts";
 import { columnFor, deriveState } from "../src/state.ts";
 import { summarizePermission } from "../src/permissions.ts";
 import { unwrapToolResult, EngineError } from "../src/engine.ts";
+import { normalizeAgent } from "../src/claude.ts";
 
 describe("titles", () => {
   it("takes the first sentence of the task", () => {
@@ -78,5 +79,14 @@ describe("engine results", () => {
   it("returns structured content and raises tool errors", () => {
     expect(unwrapToolResult("x", { structuredContent: { a: 1 } })).toEqual({ a: 1 });
     expect(() => unwrapToolResult("x", { isError: true, content: [{ type: "text", text: "nope" }] })).toThrow(EngineError);
+  });
+});
+
+describe("claude agents states", () => {
+  it("treats a background session that is blocked and idle, with nothing waiting, as done", () => {
+    expect(normalizeAgent({ id: "6e6e42d5", state: "blocked", status: "idle" }).state).toBe("done");
+    expect(normalizeAgent({ id: "6e6e42d5", state: "blocked", status: "waiting", waitingFor: "permission prompt" }).state).toBe("blocked");
+    expect(normalizeAgent({ id: "6e6e42d5", state: "blocked", status: "idle", waitingFor: "input needed" }).state).toBe("blocked");
+    expect(normalizeAgent({ id: "6e6e42d5", state: "working", status: "busy" }).state).toBe("working");
   });
 });
