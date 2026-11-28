@@ -6,7 +6,7 @@
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Trash2 } from "lucide-react";
+import { FolderOpen, Trash2 } from "lucide-react";
 import { api, useContextNotes, useDeskMutation, useDeskStream, useSessions } from "@/lib/api";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
@@ -368,6 +368,11 @@ function NewProjectDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
     },
     onError: (e) => toast.error(e.message),
   });
+  const pick = useDeskMutation(() => api.pickFolder(), {
+    onSuccess: (r) => r.path && setPath(r.path),
+    onError: (e) => toast.error(e.message),
+  });
+  const folderName = path.trim().replace(/[/\\]+$/, "").split(/[/\\]/).pop();
   const input = "h-9 rounded-lg border border-desk-input px-3 text-sm outline-none placeholder:text-desk-quiet focus-visible:border-desk-strong focus-visible:ring-[3px] focus-visible:ring-ring/40";
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -420,14 +425,20 @@ function NewProjectDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
               <label htmlFor="np-path" className="text-sm font-medium">
                 Folder
               </label>
-              <input id="np-path" value={path} onChange={(e) => setPath(e.target.value)} placeholder="/Users/you/code/site" className={input} />
+              <div className="flex gap-2">
+                <input id="np-path" value={path} onChange={(e) => setPath(e.target.value)} placeholder="Choose a folder, or type its path" className={cn(input, "min-w-0 flex-1")} />
+                <OutlineButton onClick={() => pick.mutate(undefined)} disabled={pick.isPending}>
+                  <FolderOpen className="size-4" aria-hidden />
+                  {pick.isPending ? "Choosing…" : "Choose…"}
+                </OutlineButton>
+              </div>
             </div>
           )}
           <div className="flex flex-col gap-1.5">
             <label htmlFor="np-name" className="text-sm font-medium">
               Name {mode !== "new" && <span className="font-normal text-desk-quiet">(optional)</span>}
             </label>
-            <input id="np-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Portfolio site" className={input} />
+            <input id="np-name" value={name} onChange={(e) => setName(e.target.value)} placeholder={(mode === "link" && folderName) || "Portfolio site"} className={input} />
           </div>
           <div className="flex justify-end gap-2">
             <DialogClose asChild>

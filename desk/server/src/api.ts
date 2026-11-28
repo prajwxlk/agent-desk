@@ -7,6 +7,7 @@ import { ActionError } from "./actions.ts";
 import type { EventHub } from "./events.ts";
 import type { DeskRepo } from "./native/repo.ts";
 import { createProject } from "./projects.ts";
+import { pickFolder } from "./folder-picker.ts";
 import { seedSampleData, type PricingState } from "./seed.ts";
 import { SHOTS_DIR, WEB_PORT } from "./paths.ts";
 import type { DeskView } from "./state.ts";
@@ -167,6 +168,7 @@ export function apiRouter(deps: {
     hub.changed({ type: "projects" });
     res.status(201).json(p);
   }));
+  r.post("/pick-folder", wrap(async (_req, res) => res.json(await pickFolder())));
 
   // ---------------------------------------------------------------- stream, backup and dev
   r.get("/stream", (_req, res) => hub.attach(res));
