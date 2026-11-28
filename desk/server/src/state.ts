@@ -5,10 +5,40 @@
 import { EventEmitter } from "node:events";
 import type {
   ActivityDTO, BlockedDTO, Column, ItemDTO, ItemStatus, NoteDTO, PermissionDTO, ProjectDTO,
-  QuestionDTO, SessionCardDTO, SessionPageDTO, SessionState, ShotPairDTO, StrandedDTO,
+  QuestionDTO, SessionCardDTO, SessionPageDTO, SessionState, ShotPairDTO, StrandedDTO, TerminalDTO,
 } from "./types.ts";
 import type { DeskRepo, ItemRow, NoteRow, QuestionRow, SessionRow, ShotRow } from "./native/repo.ts";
 import { normalizeMode, type PermissionMode } from "./config.ts";
+import type { HostMeta, HostState } from "./host/protocol.ts";
+import { commandList } from "./commands.ts";
+
+/** Claude Code's own question (AskUserQuestion) or plan approval (ExitPlanMode), held by a session host. */
+export interface AskState {
+  requestId: string;
+  kind: "question" | "plan";
+  input: Record<string, unknown>;
+  questions: Array<{ question: string; header?: string; options: Array<{ label: string; description?: string }>; multiSelect?: boolean }>;
+  /** Answers so far, by question text. */
+  answers: Record<string, string>;
+  plan?: string;
+  askedAt: string;
+}
+
+/** What Claude Code said about itself in its init message and since. */
+export interface TermState {
+  model?: string;
+  permissionMode?: string;
+  version?: string;
+  cwd?: string;
+  slashCommands: string[];
+  skills: string[];
+  plugins: string[];
+  agents: string[];
+  mcp: Array<{ name: string; status: string }>;
+  outputStyle?: string;
+  meta?: HostMeta;
+  costUsd: number;
+}
 
 // ---------------------------------------------------------------- live state
 
@@ -48,6 +78,13 @@ export interface LiveSession {
   resumedAt?: number;
   /** The desk is passing on an answer or message with `claude --resume`. */
   delivering?: boolean;
+  /** Session host state, for sessions the desk drives through the Agent SDK. */
+  host?: { state: HostState; error?: string };
+  /** A question or plan approval Claude Code holds for the person. */
+  ask?: AskState;
+  term?: TermState;
+  /** Shell commands run with ! in the Console, waiting to go with the next message. */
+  bash?: string[];
 }
 
 export class LiveStore extends EventEmitter {
@@ -176,7 +213,7 @@ function shotCaptured(s: ShotRow): boolean {
 export function deriveState(s: SessionRow, live: LiveSession | undefined, openQuestions: QuestionRow[]): SessionState {
   if (s.place === "cloud" && !s.sample) return "cloud";
   if (s.lifecycle === "closed") return "stopped";
-  if (openQuestions.length) return "asking";
+  if (openQuestions.length || live?.ask) return "asking";
   if (live?.permission || live?.launchError) return "blocked";
   if (live?.delivering) return "starting";
   if (s.finishedAt) {
@@ -195,6 +232,37 @@ export function deriveState(s: SessionRow, live: LiveSession | undefined, openQu
   if (cli === "done" || live?.stoppedIdle) return "idle";
   if (!live?.cli && !live?.activity.length) return "starting";
   return "working";
+}
+
+/** The question card for Claude Code's own question or plan approval. */
+export function askQuestionDTO(a: AskState): QuestionDTO {
+  if (a.kind === "plan")
+    return {
+      id: a.requestId,
+      question: "Approve the plan?",
+      context: "Claude Code finished planning and waits for your go-ahead. Pick how it carries on, or say what to change.",
+      detail: a.plan,
+      source: "plan",
+      askedAt: a.askedAt,
+      options: [
+        { title: "Yes, and auto-accept edits", consequence: "It starts now and makes edits without asking.", recommended: true },
+        { title: "Yes, in Auto mode", consequence: "It starts now; a safety check decides what needs you." },
+        { title: "Yes, and ask before edits", consequence: "It starts now and asks before each edit." },
+        { title: "No, keep planning", consequence: "It stays in plan mode. Say what to change below." },
+      ],
+    };
+  const i = Math.max(0, a.questions.findIndex((q) => !(q.question in a.answers)));
+  const q = a.questions[i] ?? { question: "Claude Code has a question.", options: [] };
+  return {
+    id: a.requestId,
+    question: q.question,
+    context: q.multiSelect ? "You can pick more than one: type them separated by commas." : q.header ? q.header : "Claude Code asks this before it carries on.",
+    source: "ask-user",
+    askedAt: a.askedAt,
+    multiSelect: !!q.multiSelect,
+    ...(a.questions.length > 1 ? { step: { n: i + 1, of: a.questions.length } } : {}),
+    options: q.options.map((o) => ({ title: o.label, consequence: o.description ?? "" })),
+  };
 }
 
 export function columnFor(state: SessionState): Column {
@@ -221,6 +289,30 @@ export class DeskView {
     private readonly live: LiveStore,
     private readonly defaultMode: PermissionMode = "acceptEdits",
   ) {}
+
+  /** The Console's view of Claude Code: model, mode, commands, MCP servers. */
+  terminal(s: SessionRow, live: LiveSession | undefined): TerminalDTO {
+    const t = live?.term;
+    const host = live?.host?.state;
+    const meta = t?.meta;
+    return {
+      live: s.runtime === "host" && !!host && host !== "exited",
+      state: host ?? "unknown",
+      model: t?.model ?? (s.model || undefined),
+      permissionMode: (t?.permissionMode === "default" ? "manual" : t?.permissionMode) as PermissionMode | undefined ?? ((s.permissionMode || this.defaultMode) as PermissionMode),
+      version: t?.version,
+      cwd: t?.cwd ?? s.cwd,
+      commands: commandList(meta?.commands, t?.slashCommands, s.runtime === "host"),
+      models: (meta?.models ?? []).map((m) => ({ value: m.value, displayName: m.displayName, description: m.description })),
+      mcp: t?.mcp ?? [],
+      skills: t?.skills ?? [],
+      plugins: t?.plugins ?? [],
+      agents: t?.agents ?? [],
+      outputStyle: t?.outputStyle,
+      costUsd: t?.costUsd || undefined,
+      pendingBash: live?.bash?.length ?? 0,
+    };
+  }
 
   async projects(): Promise<ProjectDTO[]> {
     const [projects, sessions] = await Promise.all([this.repo.listProjects(), this.repo.listSessions()]);
@@ -285,6 +377,7 @@ export class DeskView {
     const counted = [...asked, ...found];
     const done = counted.filter((i) => i.lifecycle === "completed" || (i.origin === "found" && i.fixed)).length;
     const q = openQs[0];
+    const ask = !q && live?.ask ? askQuestionDTO(live.ask) : undefined;
     let meta = counted.length ? `${done} of ${counted.length} tasks` : "No plan yet";
     if (found.length) meta += ` · ${found.length} found`;
     if (state === "finished" && s.tests === "pass") meta += " · tests pass";
@@ -293,6 +386,7 @@ export class DeskView {
     // When did the current state begin?
     let stateAt = s.updatedAt;
     if (state === "asking" && q) stateAt = q.askedAt;
+    else if (state === "asking" && ask) stateAt = ask.askedAt;
     else if (state === "finished" && s.finishedAt) stateAt = s.finishedAt;
     else if (live?.stateAt) stateAt = live.stateAt;
     else if (s.sample) stateAt = s.createdAt;
@@ -323,11 +417,18 @@ export class DeskView {
       createdAt: s.createdAt,
       updatedAt: s.updatedAt,
       stateSince: stateAt,
-      stateLine: s.sample && s.sampleLine && state === s.sampleState ? s.sampleLine : this.stateLine(state, s, q, live, ctx.items),
+      stateLine:
+        s.sample && s.sampleLine && state === s.sampleState
+          ? s.sampleLine
+          : ask
+            ? ask.source === "plan"
+              ? "Plan: waiting for your approval"
+              : `Question: ${ask.question}`
+            : this.stateLine(state, s, q, live, ctx.items),
       progress: { done, total: counted.length },
       meta,
       goal: ctx.goal,
-      question: q ? toQuestionDTO(q) : undefined,
+      question: q ? toQuestionDTO(q) : ask,
       blocked,
       preview: {
         now:
@@ -358,6 +459,8 @@ export class DeskView {
       ...(s.place === "cloud"
         ? {}
         : { permissionMode: normalizeMode(s.permissionMode || this.defaultMode), liveMode: live?.mode, modeSwitching: !!live?.switchTo }),
+      ...(s.runtime === "host" ? { runtime: "host" as const } : {}),
+      ...(s.sample ? { sample: true as const } : {}),
     };
   }
 
@@ -476,7 +579,9 @@ export class DeskView {
       testsPass: s.tests === "pass" ? true : s.tests === "fail" ? false : undefined,
       needsYou,
       cwd: s.cwd,
-      attachCommand: s.shortId ? `claude attach ${s.shortId}` : s.claudeSessionId ? `claude --resume ${s.claudeSessionId}` : undefined,
+      attachCommand:
+        s.runtime !== "host" && s.shortId ? `claude attach ${s.shortId}` : s.claudeSessionId ? `cd "${live?.term?.cwd ?? s.cwd}" && claude --resume ${s.claudeSessionId}` : undefined,
+      terminal: s.place === "cloud" || s.sample ? undefined : this.terminal(s, live),
     };
   }
 }

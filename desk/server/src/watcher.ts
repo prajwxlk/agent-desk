@@ -56,7 +56,10 @@ export class SessionWatcher {
   }
 
   async poll() {
-    const sessions = (await this.repo.listSessions()).filter((s) => !s.sample && s.place !== "cloud" && s.lifecycle !== "closed" && (s.claudeSessionId || s.shortId));
+    // Sessions driven through a session host report through it, not through `claude agents`.
+    const sessions = (await this.repo.listSessions()).filter(
+      (s) => !s.sample && s.place !== "cloud" && s.lifecycle !== "closed" && s.runtime !== "host" && (s.claudeSessionId || s.shortId),
+    );
     if (!sessions.length) return;
     const polledAt = Date.now();
     const agents = await this.claude.list(true);

@@ -77,6 +77,128 @@ if (args[0] === "--version") {
   process.exit(0);
 }
 
+// What the Agent SDK runs: stream-json in and out (fake-claude-sdk.mjs).
+if (args.includes("--input-format") || args.some((a) => a.startsWith("--input-format="))) {
+  const { runSdk } = await import("./fake-claude-sdk.mjs");
+  await runSdk(args, { DIR, log });
+  process.exit(0);
+}
+
+// `claude mcp`, `claude plugin`, `claude auth`: state in $FAKE_CLAUDE_DIR.
+const jsonFile = (name, fallback) => {
+  const f = join(DIR, name);
+  return { get: () => (existsSync(f) ? JSON.parse(readFileSync(f, "utf8")) : fallback), set: (v) => writeFileSync(f, JSON.stringify(v, null, 2)) };
+};
+if (args[0] === "mcp") {
+  const store = jsonFile("mcp.json", {});
+  const servers = store.get();
+  const sub = args[1];
+  if (sub === "list") {
+    console.log("Checking MCP server health…\n");
+    for (const [name, s] of Object.entries(servers))
+      console.log(`${name}: ${s.target}${s.transport !== "stdio" ? ` (${s.transport.toUpperCase()})` : ""} - ${s.needsAuth && !s.loggedIn ? "! Needs authentication" : "✔ Connected"}`);
+    if (!Object.keys(servers).length) console.log("No MCP servers configured. Use `claude mcp add` to add a server.");
+    process.exit(0);
+  }
+  if (sub === "add") {
+    const rest = args.slice(2);
+    const s = { scope: "local", transport: "stdio", env: {}, headers: {} };
+    const pos = [];
+    for (let i = 0; i < rest.length; i++) {
+      const a = rest[i];
+      if (a === "--") {
+        pos.push(rest.slice(i + 1).join(" "));
+        break;
+      }
+      if (a === "-s" || a === "--scope") s.scope = rest[++i];
+      else if (a === "-t" || a === "--transport") s.transport = rest[++i];
+      else if (a === "-e" || a === "--env") {
+        const [k, ...v] = rest[++i].split("=");
+        s.env[k] = v.join("=");
+      } else if (a === "-H" || a === "--header") {
+        const [k, ...v] = rest[++i].split(": ");
+        s.headers[k] = v.join(": ");
+      } else pos.push(a);
+    }
+    const [name, target] = pos;
+    if (servers[name]) {
+      console.error(`MCP server ${name} already exists in ${s.scope} config`);
+      process.exit(1);
+    }
+    servers[name] = { ...s, target, needsAuth: /auth/.test(name) };
+    store.set(servers);
+    console.log(`Added ${s.transport} MCP server ${name} to ${s.scope} config`);
+    process.exit(0);
+  }
+  if (sub === "remove") {
+    const name = args[args.length - 1];
+    if (!servers[name]) {
+      console.error(`No MCP server found with name: ${name}`);
+      process.exit(1);
+    }
+    delete servers[name];
+    store.set(servers);
+    console.log(`Removed MCP server ${name}`);
+    process.exit(0);
+  }
+  if (sub === "get") {
+    const s = servers[args[2]];
+    console.log(s ? `${args[2]}:\n  Scope: ${s.scope}\n  Type: ${s.transport}\n  Target: ${s.target}` : `No MCP server found with name: ${args[2]}`);
+    process.exit(s ? 0 : 1);
+  }
+  if (sub === "login") {
+    const s = servers[args[2]];
+    if (!s) process.exit(1);
+    s.loggedIn = true;
+    store.set(servers);
+    console.log(`Authenticated with ${args[2]}`);
+    process.exit(0);
+  }
+  process.exit(2);
+}
+if (args[0] === "plugin" || args[0] === "plugins") {
+  const plugins = jsonFile("plugins.json", []);
+  const markets = jsonFile("marketplaces.json", [{ name: "fake-market", source: "github", repo: "fake/market", installLocation: "/tmp/fake-market" }]);
+  const available = [{ pluginId: "hello@fake-market", name: "hello", description: "Says hello", marketplaceName: "fake-market" }];
+  const [, sub, ...rest] = args;
+  const id = rest.find((a, i) => !a.startsWith("-") && rest[i - 1] !== "-s" && rest[i - 1] !== "--scope");
+  if (sub === "list") {
+    console.log(JSON.stringify(rest.includes("--available") ? { installed: plugins.get(), available } : plugins.get(), null, 2));
+    process.exit(0);
+  }
+  if (sub === "install") {
+    const list = plugins.get();
+    if (!list.some((p) => p.id === id)) list.push({ id, version: "1.0.0", scope: "user", enabled: true, installPath: join(DIR, "plugins", id) });
+    plugins.set(list);
+    console.log(JSON.stringify({ ok: true, id }));
+    process.exit(0);
+  }
+  if (["uninstall", "enable", "disable", "update"].includes(sub)) {
+    let list = plugins.get();
+    if (!list.some((p) => p.id === id)) {
+      console.error(`Plugin ${id} is not installed`);
+      process.exit(1);
+    }
+    if (sub === "uninstall") list = list.filter((p) => p.id !== id);
+    else list = list.map((p) => (p.id === id ? { ...p, enabled: sub === "update" ? p.enabled : sub === "enable" } : p));
+    plugins.set(list);
+    console.log(JSON.stringify({ ok: true, id }));
+    process.exit(0);
+  }
+  if (sub === "marketplace") {
+    const [msub, name] = rest;
+    if (msub === "list") console.log(JSON.stringify(markets.get(), null, 2));
+    else if (msub === "add") markets.set([...markets.get(), { name: name.split("/").pop(), source: "github", repo: name }]);
+    else if (msub === "remove") markets.set(markets.get().filter((m) => m.name !== name));
+    process.exit(0);
+  }
+  process.exit(2);
+}
+if (args[0] === "auth") {
+  if (args[1] === "status") console.log(JSON.stringify({ loggedIn: true, authMethod: "claude.ai", email: "fake@example.com", orgName: "Fake org", subscriptionType: "pro" }, null, 2));
+  process.exit(0);
+}
+
 if (args[0] === "agents") {
   const all = args.includes("--all");
   const list = load().filter((a) => all || ["working", "blocked"].includes(a.state));

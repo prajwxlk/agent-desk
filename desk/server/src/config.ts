@@ -46,9 +46,17 @@ export interface DeskConfig {
   model: string;
   /** How often to poll `claude agents --json`, in ms. */
   pollMs: number;
+  /**
+   * How new sessions run. "host": the desk drives Claude Code through the Agent SDK
+   * (Console, slash commands, Esc, live mode and model). "bg": a `claude --bg`
+   * background session, reached only through hooks and resume.
+   */
+  runtime: "host" | "bg";
+  /** A session host closes after this many idle minutes; the next message starts it again. 0 = never. */
+  hostIdleMinutes: number;
 }
 
-const DEFAULTS: DeskConfig = { permissionMode: "acceptEdits", merge: "open", model: "", pollMs: 2000 };
+const DEFAULTS: DeskConfig = { permissionMode: "acceptEdits", merge: "open", model: "", pollMs: 2000, runtime: "host", hostIdleMinutes: 60 };
 
 export function loadConfig(): DeskConfig {
   const file = join(ROOT, "desk", "desk.config.json");
@@ -63,6 +71,8 @@ export function loadConfig(): DeskConfig {
   const cfg = { ...DEFAULTS, ...fromFile };
   if (process.env.DESK_PERMISSION_MODE) cfg.permissionMode = process.env.DESK_PERMISSION_MODE as any;
   if (process.env.DESK_POLL_MS) cfg.pollMs = Number(process.env.DESK_POLL_MS);
+  if (process.env.DESK_RUNTIME === "host" || process.env.DESK_RUNTIME === "bg") cfg.runtime = process.env.DESK_RUNTIME;
+  if (process.env.DESK_HOST_IDLE_MINUTES) cfg.hostIdleMinutes = Number(process.env.DESK_HOST_IDLE_MINUTES);
   return cfg;
 }
 

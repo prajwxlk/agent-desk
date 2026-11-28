@@ -46,6 +46,14 @@ export interface QuestionDTO {
   askedAt: string;
   /** The change it blocks, if the session named one. */
   changeId?: string;
+  /** Asked through Claude Code's own question tool or plan approval, not desk_ask. */
+  source?: "ask-user" | "plan";
+  /** Longer text shown in a scrolling box: the plan, for a plan approval. */
+  detail?: string;
+  /** More than one option may be picked: type them separated by commas. */
+  multiSelect?: boolean;
+  /** "2 of 3" when Claude asked several questions at once. */
+  step?: { n: number; of: number };
 }
 
 export interface AnswerDTO {
@@ -194,6 +202,66 @@ export interface SessionCardDTO {
   liveMode?: PermissionMode;
   /** A mode picked mid-turn, waiting for the session's next step. */
   modeSwitching?: boolean;
+  /** "host": the desk drives it live (Console, commands, Esc). Unset: a background session. */
+  runtime?: "host";
+  /** Seeded sample data, not a real session. */
+  sample?: true;
+}
+
+/** What the Console's composer needs: the session's live Claude Code state. */
+export interface TerminalDTO {
+  /** The desk can send it messages and commands right now. */
+  live: boolean;
+  /** Claude Code's own state: running a turn, idle, or waiting on you. */
+  state: "starting" | "running" | "idle" | "requires_action" | "exited" | "unknown";
+  model?: string;
+  permissionMode?: PermissionMode;
+  version?: string;
+  cwd?: string;
+  commands: SlashCommandDTO[];
+  models: Array<{ value: string; displayName: string; description: string }>;
+  mcp: Array<{ name: string; status: string }>;
+  skills: string[];
+  plugins: string[];
+  agents: string[];
+  outputStyle?: string;
+  /** Spent on this session since the desk started watching, in USD. */
+  costUsd?: number;
+  /** Shell output (! commands) waiting to go with the next message. */
+  pendingBash: number;
+}
+
+export interface SlashCommandDTO {
+  name: string;
+  description: string;
+  argumentHint?: string;
+  /** Where it comes from: Claude Code itself, a skill or command, a plugin, an MCP server, or the desk. */
+  source: "builtin" | "custom" | "plugin" | "mcp" | "desk";
+  /** What the desk does with it: send it to Claude Code, open desk UI, or say it only works in a terminal. */
+  route: "send" | "desk" | "terminal";
+}
+
+/** One line of the Console. */
+export interface ConsoleEntry {
+  id: string;
+  kind: "user" | "assistant" | "thinking" | "tool" | "output" | "notice" | "turn";
+  at?: string;
+  text: string;
+  /** User message id: what /rewind goes back to. */
+  uuid?: string;
+  images?: number;
+  /** "/compact" when the person ran a slash command, "!" for a shell command. */
+  command?: string;
+  tool?: string;
+  input?: unknown;
+  result?: string;
+  status?: "running" | "done" | "error";
+  tone?: "info" | "warn" | "error";
+  /** Text still arriving. */
+  streaming?: boolean;
+  /** From a subagent. */
+  sub?: boolean;
+  costUsd?: number;
 }
 
 export interface SessionPageDTO {
@@ -215,11 +283,23 @@ export interface SessionPageDTO {
   needsYou: string[];
   cwd?: string;
   attachCommand?: string;
+  /** Live Claude Code state for the Console. */
+  terminal?: TerminalDTO;
 }
 
 export interface StreamEvent {
-  type: "sessions" | "session" | "activity" | "notes" | "projects" | "toast";
+  type: "sessions" | "session" | "activity" | "notes" | "projects" | "toast" | "alert" | "claude";
   sessionId?: string;
   activity?: ActivityDTO;
   message?: string;
+  /** Alert: a session now needs you, or finished. The web app beeps. */
+  alert?: { kind: "needs" | "done"; title: string };
+}
+
+/** The per-session Console stream: /api/sessions/:id/console/stream. */
+export interface ConsoleEvent {
+  op: "reset" | "upsert" | "remove";
+  entries?: ConsoleEntry[];
+  entry?: ConsoleEntry;
+  id?: string;
 }
