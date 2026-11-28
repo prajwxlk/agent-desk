@@ -47,6 +47,7 @@ export const api = {
   addNote: (b: { body: string; title?: string; scope: string; scopeId?: string }) => call<{ id: string }>("/context", { method: "POST", body: JSON.stringify(b) }),
   removeNote: (id: string) => call(`/context/${id}`, { method: "DELETE" }),
   addProject: (b: { name?: string; mode: "new" | "clone" | "link"; url?: string; path?: string }) => call<ProjectDTO>("/projects", { method: "POST", body: JSON.stringify(b) }),
+  pickFolder: () => call<{ path?: string }>("/pick-folder", { method: "POST" }),
   permission: (id: string, decision: "allow" | "deny") => call(`/permissions/${id}`, { method: "POST", body: JSON.stringify({ decision }) }),
 };
 

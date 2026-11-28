@@ -100,6 +100,21 @@ describe.skipIf(!HAS_ENGINE)("desk end to end, with a fake claude", () => {
     expect(r.stderr).toMatch(/Another desk server \(pid \d+\) already owns this database/);
   });
 
+  it("Choose… returns the folder picked in the system dialog, and nothing when it is cancelled", async () => {
+    const picker = join(process.env.DESK_TEST_TMP!, "fake-folder-picker.mjs");
+    writeFileSync(picker, `#!/usr/bin/env node\nconst p = process.env.FAKE_PICKED_FOLDER;\nif (!p) process.exit(1);\nconsole.log(p + "/");\n`, { mode: 0o755 });
+    process.env.DESK_FOLDER_PICKER = picker;
+    try {
+      process.env.FAKE_PICKED_FOLDER = "/tmp/my site";
+      expect(await post("/pick-folder")).toEqual({ path: "/tmp/my site" });
+      delete process.env.FAKE_PICKED_FOLDER;
+      expect(await post("/pick-folder")).toEqual({});
+    } finally {
+      delete process.env.DESK_FOLDER_PICKER;
+      delete process.env.FAKE_PICKED_FOLDER;
+    }
+  });
+
   it("M3: a session runs, asks, continues after the answer, and lands in Ready to review", async () => {
     const { id } = await post("/sessions", { task: "Write a README intro. [scenario:ask]", projectId, place: "worktree" });
     // Running, with a live activity line and a plan.
