@@ -12,3 +12,7 @@ desk/web/next-env.d.ts
 .DS_Store
 # Local Claude Code state for sessions that work on the desk itself
 .claude/settings.local.json
+# Stray Native databases from probes (the real one lives in data/)
+*.db
+*.sqlite3
+desk/server/shape*

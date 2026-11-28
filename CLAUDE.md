@@ -1,6 +1,6 @@
 # Agent desk: notes for sessions that work on the desk itself
 
-Read `PLAN.md` first. It is the spec. `README.md` says how to run things.
+Read `PLAN.md` first. It is the spec. `README.md` says how to run things. `docs/session-handover.md` has the full history of the session that built it: every decision, engine and Claude Code fact, bug fixed, what is verified and what is not, and the next steps. Read it before changing anything.
 
 ## Layout
 
