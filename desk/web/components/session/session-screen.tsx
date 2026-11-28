@@ -13,6 +13,7 @@ import { dotKind, OutlineButton, PairThumb, QuietLink, StatusDot } from "@/compo
 import { Dialog, DialogClose, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { LeftPanel } from "@/components/session/left-panels";
 import { BeforeAfterDialog } from "@/components/session/before-after-dialog";
+import { ModeMenu } from "@/components/session/mode-menu";
 import { cn } from "@/lib/utils";
 
 type DialogKind = "goal" | "changes" | null;
@@ -87,6 +88,7 @@ export function SessionScreen({ id }: { id: string }) {
                 <ChevronRight className="size-4" />
               </Link>
             )}
+            <ModeMenu card={c} />
             {working && (
               <OutlineButton onClick={() => stop.mutate(undefined)} disabled={stop.isPending}>
                 Stop

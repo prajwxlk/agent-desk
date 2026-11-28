@@ -17,11 +17,17 @@
  *   shots:<url>       plan, before picture, edit, done with no after picture, finish
  *                     (the gate sends it back), then after picture and finish
  *   permission        plan, then wait on a permission request for a shell command
- *   slow              plan, then keep working (activity) for a long time
+ *   stranded          plan, then wait at a permission prompt no hook reported (only the
+ *                     transcript in $CLAUDE_CONFIG_DIR shows the call); on resume, run it again
+ *   slow              plan, then keep working (shell commands, now and then a Read) for a long time
  *
  * With "[copy-on-resume]" in the prompt, resuming the session while it is still
  * alive starts a copy under a new id, as Claude Code 2.1.283 does, and the copy
  * takes a moment to start and sends no SessionStart.
+ *
+ * Every hook carries `permission_mode` (Manual is reported as "default"). Before
+ * each tool call it posts PreToolUse; an "ask" answer posts PermissionRequest,
+ * whose `setMode` update changes the mode, as in Claude Code.
  */
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync } from "node:fs";
@@ -74,7 +80,7 @@ if (args[0] === "--version") {
 if (args[0] === "agents") {
   const all = args.includes("--all");
   const list = load().filter((a) => all || ["working", "blocked"].includes(a.state));
-  console.log(JSON.stringify(list.map(({ wiring, prompt: _p, ...a }) => a), null, 2));
+  console.log(JSON.stringify(list.map(({ wiring, prompt: _p, mode: _m, ...a }) => a), null, 2));
   process.exit(0);
 }
 
@@ -133,10 +139,10 @@ if (args.includes("--bg")) {
     if (/\[copy-on-resume\]/.test(a.firstPrompt) && a.state === "blocked" && a.status === "idle") {
       const original = a;
       const sessionId = randomUUID();
-      a = { ...original, id: sessionId.slice(0, 8), sessionId, copyOf: original.id, startedAt: Date.now(), state: "working", status: "busy", prompt: prompt(args), wiring };
+      a = { ...original, id: sessionId.slice(0, 8), sessionId, copyOf: original.id, startedAt: Date.now(), state: "working", status: "busy", prompt: prompt(args), wiring, mode: wiring.permissionMode ?? "default" };
       save([...load(), a]);
       console.log(`note: session ${original.id} is already running in the background, so this started a copy as ${a.id}. \`claude attach ${original.id}\` opens the original.`);
-    } else update(a.id, { state: "working", status: "busy", prompt: prompt(args), wiring });
+    } else update(a.id, { state: "working", status: "busy", waitingFor: undefined, prompt: prompt(args), wiring, mode: wiring.permissionMode ?? "default" });
   } else {
     const sessionId = randomUUID();
     a = {
@@ -152,6 +158,7 @@ if (args.includes("--bg")) {
       prompt: prompt(args),
       firstPrompt: prompt(args),
       wiring,
+      mode: wiring.permissionMode ?? "default",
     };
     save([...load(), a]);
   }
@@ -184,17 +191,34 @@ async function runScenario(id, resumed) {
   const pause = (ms) => new Promise((r) => setTimeout(r, ms));
   const speed = Number(process.env.FAKE_CLAUDE_STEP_MS ?? 150);
 
+  let mode = a.mode ?? "default";
   const hook = async (event, extra = {}) => {
+    const permission_mode = mode === "manual" ? "default" : mode;
     const res = await fetch(hookUrl, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ session_id: a.sessionId, cwd: a.cwd, hook_event_name: event, transcript_path: transcript, ...extra }),
+      body: JSON.stringify({ session_id: a.sessionId, cwd: a.cwd, hook_event_name: event, transcript_path: transcript, permission_mode, ...extra }),
     });
     const text = await res.text();
     const out = text ? JSON.parse(text) : {};
     note({ hook: event, out });
     log(id, `hook ${event} -> ${text.slice(0, 200)}`);
     return out;
+  };
+
+  /** PreToolUse, and the PermissionRequest an "ask" leads to. False when the call may not run. */
+  const pre = async (tool_name, tool_input) => {
+    const r = await hook("PreToolUse", { tool_name, tool_input });
+    if (r.hookSpecificOutput?.permissionDecision !== "ask") return true;
+    const p = await hook("PermissionRequest", { tool_name, tool_input });
+    const d = p.hookSpecificOutput?.decision;
+    for (const u of d?.updatedPermissions ?? []) {
+      if (u.type !== "setMode") continue;
+      mode = u.mode;
+      update(id, { mode });
+      note({ modeSwitched: mode, during: tool_name });
+    }
+    return d?.behavior === "allow";
   };
 
   let rpc = 0;
@@ -209,6 +233,7 @@ async function runScenario(id, resumed) {
     return body;
   };
   const tool = async (name, input) => {
+    if (!(await pre(`mcp__desk__${name}`, input))) return { out: null, isError: true };
     await mcp("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "fake-claude", version: "0" } });
     const r = await mcp("tools/call", { name, arguments: input });
     const out = r.result?.structuredContent ?? r.result?.content?.[0]?.text ?? r.error;
@@ -219,10 +244,19 @@ async function runScenario(id, resumed) {
   };
   const edit = async (file) => {
     const path = join(a.cwd, file);
+    if (!(await pre("Edit", { file_path: path }))) return;
     appendFileSync(path, `\nEdited by the fake session at ${new Date().toISOString()}\n`);
     await hook("PostToolUse", { tool_name: "Edit", tool_input: { file_path: path, old_string: "", new_string: "x" }, tool_response: { filePath: path } });
   };
-  const bash = async (command) => hook("PostToolUse", { tool_name: "Bash", tool_input: { command, description: command }, tool_response: { stdout: "ok" } });
+  const bash = async (command) => {
+    if (!(await pre("Bash", { command, description: command }))) return note({ denied: command });
+    return hook("PostToolUse", { tool_name: "Bash", tool_input: { command, description: command }, tool_response: { stdout: "ok" } });
+  };
+  const read = async (file) => {
+    const path = join(a.cwd, file);
+    if (!(await pre("Read", { file_path: path }))) return;
+    await hook("PostToolUse", { tool_name: "Read", tool_input: { file_path: path }, tool_response: { type: "text" } });
+  };
   const stop = async () => {
     for (let i = 0; i < 3; i++) {
       const r = await hook("Stop", { stop_hook_active: i > 0, last_assistant_message: "done" });
@@ -242,16 +276,26 @@ async function runScenario(id, resumed) {
     }
     return { blocked: true };
   };
-  const end = () => update(id, { state: "blocked", status: "idle", runner: undefined });
+  const end = () => update(id, { state: "blocked", status: "idle", waitingFor: undefined, runner: undefined });
 
   // On a real `--bg` start (2.1.283) no SessionStart reached the desk, so the
   // desk learns the real session id from `claude agents`. Send it on resume only.
+  const BUILD = { command: "npm run build", description: "Build the project" };
+  const ccDir = join(process.env.CLAUDE_CONFIG_DIR ?? join(DIR, "claude-config"), "projects", "fake-project");
+  const ccTranscript = join(ccDir, `${a.sessionId}.jsonl`);
   if (resumed && a.copyOf) await pause(1500);
   else if (resumed) await hook("SessionStart", { source: "resume" });
   if (resumed) {
     note({ resumedWith: a.prompt });
     await pause(speed);
-    if (scenario === "ask" || scenario === "slow") {
+    if (scenario === "stranded") {
+      // The stop interrupted the waiting call, as Claude Code records it.
+      appendFileSync(ccTranscript, JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "toolu_fake_build", content: "interrupted" }] } }) + "\n");
+      const r = /approved/.test(a.prompt) ? await hook("PermissionRequest", { tool_name: "Bash", tool_input: BUILD }) : null;
+      note({ rerun: r });
+      if (r?.hookSpecificOutput?.decision?.behavior === "allow") await bash(BUILD.command);
+      await tool("desk_finish", { summary: r ? `The build ran: ${r.hookSpecificOutput?.decision?.behavior}.` : "Skipped the build.", tests: "none" });
+    } else if (scenario === "ask" || scenario === "slow") {
       await tool("desk_task", { task: "Write the README section", status: "done", files: ["README.md"], checks_met: [1, 2] });
       await tool("desk_finish", { summary: `Wrote the section, as you answered: ${a.prompt.split("\n")[0].slice(0, 80)}`, tests: "none" });
     } else {
@@ -276,14 +320,28 @@ async function runScenario(id, resumed) {
   if (scenario === "permission") {
     await tool("desk_task", { task: "Write the README section", status: "started", doing: "Running the build", approach: "It needs to run a shell command first." });
     update(id, { state: "blocked", status: "waiting", waitingFor: "permission prompt" });
-    const r = await hook("PermissionRequest", { tool_name: "Bash", tool_input: { command: "npm run build", description: "Build the project" } });
+    const r = await hook("PermissionRequest", {
+      tool_name: "Bash",
+      tool_input: BUILD,
+      permission_suggestions: [{ type: "addRules", rules: [{ toolName: "Bash", ruleContent: "npm run build" }], behavior: "allow", destination: "localSettings" }],
+    });
     note({ permission: r });
     update(id, { state: "working", status: "busy", waitingFor: undefined });
-    await bash("npm run build");
+    await bash(r?.hookSpecificOutput?.decision?.updatedInput?.command ?? BUILD.command);
     await tool("desk_task", { task: "Write the README section", status: "done", files: ["README.md"] });
     await tool("desk_finish", { summary: `Permission was ${r?.hookSpecificOutput?.decision?.behavior ?? "not answered"}.`, tests: "none" });
     await stop();
     end();
+    return;
+  }
+
+  if (scenario === "stranded") {
+    await tool("desk_task", { task: "Write the README section", status: "started", doing: "Running the build", approach: "It needs to run a shell command first." });
+    // Claude Code's own dialog holds the prompt: only the transcript shows the call.
+    mkdirSync(ccDir, { recursive: true });
+    appendFileSync(ccTranscript, JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "toolu_fake_build", name: "Bash", input: BUILD }] } }) + "\n");
+    update(id, { state: "blocked", status: "waiting", waitingFor: "permission prompt" });
+    await pause(600_000); // until `claude stop`
     return;
   }
 
@@ -316,7 +374,8 @@ async function runScenario(id, resumed) {
   if (scenario === "slow") {
     for (let i = 0; i < 400; i++) {
       await pause(250);
-      await bash(`echo step ${i}`);
+      if (i % 4 === 3) await read("README.md");
+      else await bash(`echo step ${i}`);
     }
   }
 

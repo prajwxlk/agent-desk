@@ -13,6 +13,7 @@ import { Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle } from "@
 import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { FilledButton, OutlineButton } from "@/components/desk-ui";
 import { cn } from "@/lib/utils";
+import { modeChoices, normalizeMode } from "@/lib/modes";
 
 type Place = "here" | "worktree" | "cloud";
 
@@ -207,27 +208,9 @@ const MODES: Array<Choice<Place>> = [
   { id: "cloud", label: "Cloud", hint: "Keeps running when this computer is off" },
 ];
 
-/** How each `claude --permission-mode` reads in New session. */
-const PERMISSION_LABELS: Record<PermissionMode, Omit<Choice<PermissionMode>, "id">> = {
-  acceptEdits: { label: "Ask for commands", hint: "Edits run; shell commands wait for you" },
-  auto: { label: "Auto", hint: "Claude Code approves safe steps itself" },
-  plan: { label: "Plan first", hint: "Proposes a plan before changing anything" },
-  bypassPermissions: { label: "Skip all checks", hint: "Nothing waits for you" },
-  dontAsk: { label: "Don't ask", hint: "Anything not pre-approved is refused" },
-  default: { label: "Ask for everything", hint: "Edits and commands wait for you" },
-  manual: { label: "Ask for everything", hint: "Edits and commands wait for you" },
-};
-
-/** Ask for commands and Auto, plus the desk's default mode when it is neither. */
-function permissionChoices(deskDefault: PermissionMode): Array<Choice<PermissionMode>> {
-  const ids: PermissionMode[] = ["acceptEdits", "auto"];
-  if (!ids.includes(deskDefault)) ids.push(deskDefault);
-  return ids.map((id) => ({ id, ...PERMISSION_LABELS[id] }));
-}
-
 function ChoicePicker<T extends string>({ label, value, onChange, choices }: { label: string; value: T; onChange: (v: T) => void; choices: Array<Choice<T>> }) {
   return (
-    <div role="radiogroup" aria-label={label} className={cn("grid gap-2", choices.length === 2 ? "grid-cols-2" : "grid-cols-3")}>
+    <div role="radiogroup" aria-label={label} className={cn("grid gap-2", choices.length === 3 ? "grid-cols-3" : "grid-cols-2")}>
       {choices.map((m) => {
         const on = value === m.id;
         return (
@@ -279,7 +262,7 @@ function NewSessionDialog({
   const [task, setTask] = React.useState("");
   const [projectId, setProjectId] = React.useState("");
   const [place, setPlace] = React.useState<Place>("worktree");
-  const deskDefault = sessions.data?.permissionMode ?? "acceptEdits";
+  const deskDefault = normalizeMode(sessions.data?.permissionMode ?? "acceptEdits");
   const [permissionMode, setPermissionMode] = React.useState<PermissionMode>(deskDefault);
   React.useEffect(() => {
     if (!open) return;
@@ -366,8 +349,8 @@ function NewSessionDialog({
           </div>
           {place !== "cloud" && (
             <div className="flex flex-col gap-1.5">
-              <div className="text-sm font-medium">Permissions</div>
-              <ChoicePicker label="Permissions" value={permissionMode} onChange={setPermissionMode} choices={permissionChoices(deskDefault)} />
+              <div className="text-sm font-medium">Permission mode</div>
+              <ChoicePicker label="Permission mode" value={permissionMode} onChange={setPermissionMode} choices={modeChoices(deskDefault)} />
             </div>
           )}
           <div className="flex justify-end gap-2">

@@ -58,8 +58,11 @@ export class SessionWatcher {
   async poll() {
     const sessions = (await this.repo.listSessions()).filter((s) => !s.sample && s.place !== "cloud" && s.lifecycle !== "closed" && (s.claudeSessionId || s.shortId));
     if (!sessions.length) return;
+    const polledAt = Date.now();
     const agents = await this.claude.list(true);
     for (const s of sessions) {
+      // Resumed or launched since this poll began (or right now): its rows are stale.
+      if (this.actions.isBusy(s.id) || (this.live.peek(s.id)?.resumedAt ?? 0) >= polledAt) continue;
       const a = SessionWatcher.match(s, agents);
       if (!a) {
         // Claude Code has no such session and the desk never saw it start (for
@@ -84,6 +87,7 @@ export class SessionWatcher {
       const state = (a.state as CliState | undefined) ?? (a.status === "busy" ? "working" : a.status === "waiting" ? "blocked" : prev?.state);
       const changed = prev?.state !== state || prev?.status !== a.status || prev?.waitingFor !== a.waitingFor;
       const turnOver = state === "done" || state === "stopped" || state === "failed";
+      if (a.waitingFor === "permission prompt") this.actions.checkStranded(s.id);
       if (!changed) {
         if (prev) prev.seenAt = Date.now();
         // Messages that could not be delivered earlier (a failed resume): try again, throttled.
@@ -94,6 +98,7 @@ export class SessionWatcher {
         l.cli = { state, status: a.status, waitingFor: a.waitingFor, id: a.id, pid: a.pid, seenAt: Date.now() };
         l.stateAt = new Date().toISOString();
         if (state === "working") l.stoppedIdle = false;
+        if (a.waitingFor !== "permission prompt") l.stranded = undefined;
       });
       // A session whose turn is over can take queued messages, including the
       // first time the desk sees it after a restart.

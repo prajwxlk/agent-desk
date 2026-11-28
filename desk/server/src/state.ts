@@ -5,9 +5,10 @@
 import { EventEmitter } from "node:events";
 import type {
   ActivityDTO, BlockedDTO, Column, ItemDTO, ItemStatus, NoteDTO, PermissionDTO, ProjectDTO,
-  QuestionDTO, SessionCardDTO, SessionPageDTO, SessionState, ShotPairDTO,
+  QuestionDTO, SessionCardDTO, SessionPageDTO, SessionState, ShotPairDTO, StrandedDTO,
 } from "./types.ts";
 import type { DeskRepo, ItemRow, NoteRow, QuestionRow, SessionRow, ShotRow } from "./native/repo.ts";
+import { normalizeMode, type PermissionMode } from "./config.ts";
 
 // ---------------------------------------------------------------- live state
 
@@ -33,6 +34,20 @@ export interface LiveSession {
   ended?: boolean;
   /** How many times the stop gate has blocked in a row. */
   gateBlocks: number;
+  /** The permission mode Claude Code reports in its hooks. */
+  mode?: PermissionMode;
+  /** A mode picked while a turn runs; the hooks carry it into the session at its next tool call. */
+  switchTo?: PermissionMode;
+  /** How many times the hooks asked Claude Code to switch to `switchTo`. */
+  switchTries?: number;
+  /** A permission prompt only Claude Code's own dialog holds, read from the transcript. */
+  stranded?: StrandedDTO;
+  /** A step approved on the desk for a stranded prompt: its re-run is allowed with no card. */
+  preApproved?: { toolName: string; input: string };
+  /** When the desk last resumed or launched it: a `claude agents` poll from before then is stale. */
+  resumedAt?: number;
+  /** The desk is passing on an answer or message with `claude --resume`. */
+  delivering?: boolean;
 }
 
 export class LiveStore extends EventEmitter {
@@ -163,6 +178,7 @@ export function deriveState(s: SessionRow, live: LiveSession | undefined, openQu
   if (s.lifecycle === "closed") return "stopped";
   if (openQuestions.length) return "asking";
   if (live?.permission || live?.launchError) return "blocked";
+  if (live?.delivering) return "starting";
   if (s.finishedAt) {
     // A finished session that then failed, or sits at a permission prompt, needs you.
     if (live?.cli?.state === "failed") return "failed";
@@ -203,6 +219,7 @@ export class DeskView {
   constructor(
     private readonly repo: DeskRepo,
     private readonly live: LiveStore,
+    private readonly defaultMode: PermissionMode = "acceptEdits",
   ) {}
 
   async projects(): Promise<ProjectDTO[]> {
@@ -222,6 +239,7 @@ export class DeskView {
       case "blocked":
         if (live?.launchError) return live.launchError.text;
         if (live?.permission) return `Permission: ${live.permission.summary}`;
+        if (live?.stranded) return `Permission: ${live.stranded.summary}`;
         return live?.cli?.waitingFor === "permission prompt"
           ? "Permission: waiting for approval. Approve it in Claude Code."
           : `Waiting: ${live?.cli?.waitingFor ?? "needs input in Claude Code"}`;
@@ -241,7 +259,7 @@ export class DeskView {
       case "cloud":
         return "Running in the cloud. Open it on claude.ai.";
       case "starting":
-        return "Starting…";
+        return live?.delivering ? "Resuming with your message…" : "Starting…";
       default: {
         const now = items.find((i) => i.lifecycle === "in_progress");
         const act = live?.activity.at(-1);
@@ -285,6 +303,8 @@ export class DeskView {
         blocked = { kind: "permission", text: s.sampleLine.replace(/^Permission: /, ""), command: `claude attach ${s.ref}` };
       else if (live?.launchError) blocked = { kind: live.launchError.kind, text: live.launchError.text, command: live.launchError.command };
       else if (live?.permission) blocked = { kind: "permission", text: live.permission.summary, permission: live.permission, command: s.shortId ? `claude attach ${s.shortId}` : undefined };
+      else if (live?.stranded && live.cli?.waitingFor === "permission prompt")
+        blocked = { kind: "permission", text: live.stranded.summary, stranded: live.stranded, command: s.shortId ? `claude attach ${s.shortId}` : undefined };
       else if (state === "failed") blocked = { kind: "failed", text: "The session failed.", command: s.shortId ? `claude logs ${s.shortId}` : undefined };
       else blocked = { kind: live?.cli?.waitingFor === "permission prompt" ? "permission" : "input", text: live?.cli?.waitingFor ?? "Needs input", command: s.shortId ? `claude attach ${s.shortId}` : undefined };
     }
@@ -335,6 +355,9 @@ export class DeskView {
       prUrl: s.prUrl,
       claudeId: s.claudeSessionId,
       cloudUrl: s.cloudUrl,
+      ...(s.place === "cloud"
+        ? {}
+        : { permissionMode: normalizeMode(s.permissionMode || this.defaultMode), liveMode: live?.mode, modeSwitching: !!live?.switchTo }),
     };
   }
 

@@ -7,13 +7,37 @@ import { randomUUID } from "node:crypto";
 import type { PermissionDTO } from "./types.ts";
 import type { LiveStore } from "./state.ts";
 
-export type PermissionDecision = { behavior: "allow" | "deny"; message?: string };
+export type PermissionDecision = { behavior: "allow" | "deny"; message?: string; updatedPermissions?: unknown[]; updatedInput?: unknown };
+
+/** What the person picked on the card. */
+export interface PermissionAnswer {
+  behavior: "allow" | "deny";
+  /** Deny: what to tell Claude instead. */
+  message?: string;
+  /** Allow: one of the dialog's "don't ask again" choices. */
+  option?: number;
+  /** Allow: the tool input as the person edited it (Claude Code's "Tab to amend"). */
+  input?: unknown;
+}
 
 interface Pending {
   dto: PermissionDTO;
   sessionId: string;
   resolve: (d: PermissionDecision | null) => void;
   timer: NodeJS.Timeout;
+  suggestions: unknown[];
+}
+
+/** How a `permission_suggestions` entry reads in Claude Code's dialog: "Yes, and don't ask again for curl *". */
+export function suggestionLabel(u: any): string | null {
+  const where = u?.destination === "session" ? " this session" : "";
+  if (u?.type === "addRules" && u.behavior === "allow" && Array.isArray(u.rules) && u.rules.length) {
+    const rules = u.rules.map((r: any) => (r.ruleContent ? (r.toolName === "Bash" ? r.ruleContent : `${r.toolName}(${r.ruleContent})`) : r.toolName)).join(", ");
+    return `Yes, and don't ask again${where} for ${rules}`;
+  }
+  if (u?.type === "setMode" && u.mode) return `Yes, and switch to ${u.mode === "acceptEdits" ? "Accept edits" : u.mode} mode`;
+  if (u?.type === "addDirectories" && Array.isArray(u.directories)) return `Yes, and allow access to ${u.directories.join(", ")}${where}`;
+  return null;
 }
 
 export function summarizePermission(toolName: string, input: any): string {
@@ -46,37 +70,50 @@ export class PermissionBroker {
     private readonly onChange: (sessionId: string) => void = () => {},
   ) {}
 
-  request(sessionId: string, toolName: string, input: unknown, timeoutMs: number): Promise<PermissionDecision | null> {
+  request(sessionId: string, toolName: string, input: unknown, timeoutMs: number, suggestions: unknown[] = []): Promise<PermissionDecision | null> {
     const id = randomUUID();
-    const dto: PermissionDTO = { id, toolName, summary: summarizePermission(toolName, input), input, askedAt: new Date().toISOString() };
+    const options = suggestions.map((u, i) => ({ id: i, label: suggestionLabel(u) })).filter((o): o is { id: number; label: string } => !!o.label);
+    const dto: PermissionDTO = { id, toolName, summary: summarizePermission(toolName, input), input, askedAt: new Date().toISOString(), ...(options.length ? { options } : {}) };
     return new Promise((resolve) => {
       const finish = (d: PermissionDecision | null) => {
         const p = this.reqs.get(id);
         if (!p) return;
         clearTimeout(p.timer);
         this.reqs.delete(id);
+        // One session can hold several (a resumed copy asks too): show the next one.
         this.live.update(sessionId, (l) => {
-          if (l.permission?.id === id) l.permission = undefined;
+          if (l.permission?.id === id) l.permission = this.oldestFor(sessionId)?.dto;
           l.stateAt = new Date().toISOString();
         });
         this.onChange(sessionId);
         resolve(d);
       };
       const timer = setTimeout(() => finish(null), timeoutMs);
-      this.reqs.set(id, { dto, sessionId, resolve: finish, timer });
+      this.reqs.set(id, { dto, sessionId, resolve: finish, timer, suggestions });
       this.live.update(sessionId, (l) => {
-        l.permission = dto;
+        l.permission ??= dto;
+        l.stranded = undefined;
         l.stateAt = dto.askedAt;
       });
       this.onChange(sessionId);
     });
   }
 
-  decide(id: string, behavior: "allow" | "deny", message?: string): boolean {
+  decide(id: string, a: PermissionAnswer): boolean {
     const p = this.reqs.get(id);
     if (!p) return false;
-    p.resolve({ behavior, message: behavior === "deny" ? message || "The person denied this in the Agent desk." : undefined });
+    if (a.behavior === "deny") {
+      p.resolve({ behavior: "deny", message: a.message?.trim() ? `The person denied this in the Agent desk and said: ${a.message.trim()}` : "The person denied this in the Agent desk." });
+      return true;
+    }
+    const always = a.option !== undefined ? p.suggestions[a.option] : undefined;
+    const edited = a.input !== undefined && JSON.stringify(a.input) !== JSON.stringify(p.dto.input) ? a.input : undefined;
+    p.resolve({ behavior: "allow", ...(always ? { updatedPermissions: [always] } : {}), ...(edited ? { updatedInput: edited } : {}) });
     return true;
+  }
+
+  private oldestFor(sessionId: string): Pending | undefined {
+    return [...this.reqs.values()].filter((p) => p.sessionId === sessionId).sort((x, y) => x.dto.askedAt.localeCompare(y.dto.askedAt))[0];
   }
 
   /** The session's own dialog answered it, or the session moved on. */

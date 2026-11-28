@@ -21,6 +21,7 @@ export default defineConfig({
       DESK_POLL_MS: "250",
       DESK_CLAUDE_BIN: resolve(import.meta.dirname, "test/fake-claude.mjs"),
       FAKE_CLAUDE_DIR: join(tmp, "fake-claude"),
+      CLAUDE_CONFIG_DIR: join(tmp, "claude-config"),
       FAKE_CLAUDE_STEP_MS: "60",
       DESK_NO_AUTOSTART: "1",
     },

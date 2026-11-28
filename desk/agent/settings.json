@@ -8,6 +8,9 @@
     "SessionStart": [
       { "hooks": [{ "type": "http", "url": "http://127.0.0.1:4311/hooks", "timeout": 5 }] }
     ],
+    "PreToolUse": [
+      { "hooks": [{ "type": "http", "url": "http://127.0.0.1:4311/hooks", "timeout": 5 }] }
+    ],
     "PostToolUse": [
       { "hooks": [{ "type": "http", "url": "http://127.0.0.1:4311/hooks", "timeout": 5 }] }
     ],
@@ -18,7 +21,7 @@
       { "hooks": [{ "type": "http", "url": "http://127.0.0.1:4311/hooks", "timeout": 10 }] }
     ],
     "PermissionRequest": [
-      { "hooks": [{ "type": "http", "url": "http://127.0.0.1:4311/hooks", "timeout": 600 }] }
+      { "hooks": [{ "type": "http", "url": "http://127.0.0.1:4311/hooks", "timeout": 86400 }] }
     ],
     "SessionEnd": [
       { "hooks": [{ "type": "http", "url": "http://127.0.0.1:4311/hooks", "timeout": 5 }] }

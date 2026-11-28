@@ -61,7 +61,7 @@ export async function startDeskServer(opts: DeskServerOptions = {}) {
     await engine.start();
     const repo = new DeskRepo(engine);
     await repo.ensureRoots();
-    const view = new DeskView(repo, live);
+    const view = new DeskView(repo, live, config.permissionMode);
     const actions = new DeskActions(repo, claude, live, config, log);
 
     const notify = (sessionId?: string) => {

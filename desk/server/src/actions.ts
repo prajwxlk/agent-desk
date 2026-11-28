@@ -8,10 +8,11 @@ import { spawn } from "node:child_process";
 import type { ClaudeCli } from "./claude.ts";
 import { UntrustedFolderError } from "./claude.ts";
 import type { DeskConfig, PermissionMode } from "./config.ts";
-import { sessionToken } from "./config.ts";
+import { normalizeMode, PERMISSION_MODES, sessionToken } from "./config.ts";
 import type { DeskRepo, ItemRow, SessionRow } from "./native/repo.ts";
 import { AGENT_DIR, DATA_DIR, ROOT, SERVER_URL } from "./paths.ts";
 import type { LiveStore } from "./state.ts";
+import { summarizePermission } from "./permissions.ts";
 
 export class ActionError extends Error {
   constructor(
@@ -38,6 +39,11 @@ export class DeskActions {
 
   isLaunching(id: string): boolean {
     return this.launching.has(id);
+  }
+
+  /** A launch or resume is in flight: what `claude agents` says about it is about to change. */
+  isBusy(id: string): boolean {
+    return this.launching.has(id) || this.resuming.has(id);
   }
 
   constructor(
@@ -76,8 +82,13 @@ export class DeskActions {
       settingsPath: this.writeSettings(s.id, s.place),
       mcpConfig: this.mcpConfig(s.id),
       rulesPath: join(AGENT_DIR, "rules.md"),
-      permissionMode: s.permissionMode || this.config.permissionMode,
+      permissionMode: this.modeFor(s),
     };
+  }
+
+  /** The mode a session runs in: picked in New session or on its page, else the desk's default. */
+  modeFor(s: SessionRow): PermissionMode {
+    return normalizeMode(s.permissionMode || this.config.permissionMode)!;
   }
 
   private projectDir(path: string): string {
@@ -131,6 +142,7 @@ export class DeskActions {
   private async launch(session: SessionRow) {
     const cwd = session.cwd!;
     this.launching.add(session.id);
+    this.live.update(session.id, (l) => (l.resumedAt = Date.now()));
     try {
       const r = await this.claude.startBg({
         cwd,
@@ -143,6 +155,9 @@ export class DeskActions {
       this.live.update(session.id, (l) => {
         l.launchError = undefined;
         l.stateAt = new Date().toISOString();
+        // --permission-mode set the mode.
+        l.switchTo = undefined;
+        l.switchTries = 0;
       });
       if (r.shortId) await this.repo.updateSession(session.id, { shortId: r.shortId }, "record the background session's short id");
       this.log(`started ${session.title} (${r.shortId ?? "no short id"})`);
@@ -165,6 +180,26 @@ export class DeskActions {
     } finally {
       this.launching.delete(session.id);
     }
+  }
+
+  /**
+   * Switch a session's permission mode, as Shift+Tab does in Claude Code.
+   * Between turns, the next resume passes --permission-mode. During a turn, the
+   * hooks switch the running session at its next tool call (hooks.ts).
+   */
+  async setMode(sessionId: string, mode: PermissionMode) {
+    if (!PERMISSION_MODES.includes(mode)) throw new ActionError("Choose a permission mode.");
+    const s = await this.mustSession(sessionId);
+    if (s.place === "cloud") throw new ActionError("A cloud session's mode is set on claude.ai.");
+    if (s.lifecycle === "closed") throw new ActionError("This session is closed.");
+    const next = normalizeMode(mode)!;
+    await this.repo.updateSession(s.id, { permissionMode: next }, `switch the permission mode to ${next}`);
+    const midTurn = !this.canResume(s.id) && !this.live.peek(s.id)?.launchError;
+    this.live.update(s.id, (l) => {
+      l.switchTo = midTurn && l.mode !== next ? next : undefined;
+      l.switchTries = 0;
+    });
+    return { permissionMode: next };
   }
 
   /** Try again after a launch problem, for example once the folder is trusted. */
@@ -206,7 +241,12 @@ export class DeskActions {
    */
   async deliverPending(sessionId: string, opts: { retry?: boolean } = {}): Promise<boolean> {
     // Claim the session before any await, so two callers never resume it twice.
-    if (this.resuming.has(sessionId)) return false;
+    // A call that finds it claimed runs again once the claim ends: the other may
+    // have looked before this caller's message was queued.
+    if (this.resuming.has(sessionId)) {
+      this.deliverAgain.add(sessionId);
+      return false;
+    }
     if (opts.retry && Date.now() - (this.lastResumeAttempt.get(sessionId) ?? 0) < 20_000) return false;
     this.resuming.add(sessionId);
     let claimed: string[] = [];
@@ -218,26 +258,12 @@ export class DeskActions {
       claimed = pending.map((m) => m.id);
       if (!pending.length) return false;
       this.lastResumeAttempt.set(s.id, Date.now());
+      this.live.update(s.id, (l) => (l.delivering = true));
       const text = pending.map((m) => m.text).join("\n\n");
       const r = await this.claude.resumeBg(s.claudeSessionId, text, { cwd: s.cwd!, ...this.wiringFor(s) });
       await this.repo.markDelivered(claimed, "delivered with claude --resume");
       claimed = [];
-      // A finished session that takes new work is running again.
-      const patch: any = { deskState: null };
-      if (s.finishedAt) Object.assign(patch, { finishedAt: null, lifecycle: "in_progress" });
-      if (r.newSessionId && r.newSessionId !== s.claudeSessionId) patch.claudeSessionId = r.newSessionId;
-      // Claude Code started a copy and works there, while the original sits idle.
-      // Follow the copy: the watcher matches it by short id and records its full id.
-      else if (r.copy && r.shortId) patch.claudeSessionId = null;
-      if (r.shortId) patch.shortId = r.shortId;
-      await this.repo.updateSession(s.id, patch, "the session was resumed with your message");
-      this.live.update(s.id, (l) => {
-        l.stoppedIdle = false;
-        l.ended = false;
-        l.gateBlocks = 0;
-        l.stateAt = new Date().toISOString();
-        l.cli = { ...(l.cli ?? { seenAt: Date.now() }), state: "working", seenAt: Date.now() };
-      });
+      await this.recordResume(s, r, "the session was resumed with your message");
       return true;
     } catch (e: any) {
       this.log(`resume failed for ${sessionId}: ${e?.message ?? e}`);
@@ -247,6 +273,107 @@ export class DeskActions {
     } finally {
       if (claimed.length) this.repo.releaseClaims(claimed);
       this.resuming.delete(sessionId);
+      if (this.deliverAgain.delete(sessionId)) setImmediate(() => void this.deliverPending(sessionId));
+      else if (!this.answering.has(sessionId)) this.endDelivering(sessionId);
+    }
+  }
+
+  private deliverAgain = new Set<string>();
+
+  private endDelivering(sessionId: string) {
+    if (this.live.peek(sessionId)?.delivering) this.live.update(sessionId, (l) => (l.delivering = false));
+  }
+
+  /** After `claude --resume --bg`: record where the session now runs, and that it works. */
+  private async recordResume(s: SessionRow, r: { newSessionId?: string; shortId?: string; copy?: boolean }, what: string) {
+    // A finished session that takes new work is running again.
+    const patch: any = { deskState: null };
+    if (s.finishedAt) Object.assign(patch, { finishedAt: null, lifecycle: "in_progress" });
+    if (r.newSessionId && r.newSessionId !== s.claudeSessionId) patch.claudeSessionId = r.newSessionId;
+    // Claude Code started a copy and works there, while the original sits idle.
+    // Follow the copy: the watcher matches it by short id and records its full id.
+    else if (r.copy && r.shortId) patch.claudeSessionId = null;
+    if (r.shortId) patch.shortId = r.shortId;
+    await this.repo.updateSession(s.id, patch, what);
+    this.live.update(s.id, (l) => {
+      l.stoppedIdle = false;
+      l.ended = false;
+      l.gateBlocks = 0;
+      l.stranded = undefined;
+      l.stateAt = new Date().toISOString();
+      l.resumedAt = Date.now();
+      l.cli = { ...(l.cli ?? { seenAt: Date.now() }), state: "working", status: "busy", waitingFor: undefined, seenAt: Date.now() };
+      // --permission-mode set the mode.
+      l.switchTo = undefined;
+      l.switchTries = 0;
+    });
+  }
+
+  // ------------------------------------------------------------ prompts only Claude Code's dialog holds
+
+  private strandedChecks = new Set<string>();
+
+  /**
+   * Claude Code shows a permission prompt the desk holds no request for (the desk
+   * restarted while it waited, for example). After a moment, so a hook on its way
+   * can arrive first, read the waiting call from the transcript and show it.
+   */
+  checkStranded(sessionId: string) {
+    const l = this.live.peek(sessionId);
+    if (!l || l.permission || l.stranded || this.strandedChecks.has(sessionId)) return;
+    this.strandedChecks.add(sessionId);
+    setTimeout(() => {
+      void (async () => {
+        const still = () => {
+          const x = this.live.peek(sessionId);
+          return !!x && !x.permission && x.cli?.waitingFor === "permission prompt";
+        };
+        if (!still()) return;
+        const s = await this.repo.getSession(sessionId);
+        if (!s?.claudeSessionId) return;
+        const call = await this.claude.pendingToolCall(s.claudeSessionId);
+        if (!call || !still()) return;
+        this.live.update(sessionId, (x) => (x.stranded = { toolName: call.toolName, summary: summarizePermission(call.toolName, call.input), input: call.input }));
+      })()
+        .catch((e) => this.log(`reading the waiting call failed: ${e?.message ?? e}`))
+        .finally(() => this.strandedChecks.delete(sessionId));
+    }, 3000);
+  }
+
+  /**
+   * Answer a prompt only Claude Code's own dialog holds. Nothing can answer that
+   * dialog from outside, so stop the session and resume it with the answer; an
+   * approved step is allowed with no card when it runs again.
+   */
+  async answerStranded(sessionId: string, a: { behavior: "allow" | "deny"; message?: string }) {
+    const s = await this.mustSession(sessionId);
+    const call = this.live.peek(s.id)?.stranded;
+    if (!call || this.live.peek(s.id)?.permission) throw new ActionError("Nothing is waiting in Claude Code's dialog any more.", 409);
+    if (!s.claudeSessionId || !s.cwd) throw new ActionError("This session has nothing to resume.");
+    if (this.resuming.has(s.id)) throw new ActionError("It is being resumed already.", 409);
+    this.resuming.add(s.id);
+    try {
+      const shortId = this.live.peek(s.id)?.cli?.id ?? s.shortId;
+      if (shortId) {
+        await this.claude.stop(shortId);
+        // Let it exit (and its SessionEnd arrive) before the resume, or the resume starts a copy.
+        for (let i = 0; i < 20; i++) {
+          const a2 = (await this.claude.list(true).catch(() => [])).find((x) => x.id === shortId);
+          if (!a2 || !["working", "blocked"].includes(a2.state ?? "")) break;
+          await new Promise((r) => setTimeout(r, 300));
+        }
+      }
+      if (a.behavior === "allow") this.live.update(s.id, (l) => (l.preApproved = { toolName: call.toolName, input: JSON.stringify(call.input ?? null) }));
+      const said = a.message?.trim() ? ` They said: ${a.message.trim()}` : "";
+      const text =
+        a.behavior === "allow"
+          ? `The person approved this step in the Agent desk: ${call.summary}. Run it again now; it will go through.`
+          : `The person denied this step in the Agent desk: ${call.summary}.${said} Do not run it. Carry on without it, or ask with desk_ask.`;
+      const r = await this.claude.resumeBg(s.claudeSessionId, text, { cwd: s.cwd, ...this.wiringFor(s) });
+      await this.recordResume(s, r, a.behavior === "allow" ? "you approved a waiting step" : "you denied a waiting step");
+      return { ok: true };
+    } finally {
+      this.resuming.delete(s.id);
     }
   }
 
@@ -271,6 +398,17 @@ export class DeskActions {
     const open = (await this.repo.listQuestions(s.id)).filter((q) => q.open);
     const q = input.questionId ? open.find((x) => x.id === input.questionId) : open[0];
     if (!q) throw new ActionError("This question was already answered.", 409);
+    // Between resolving the question and the resume, the card says it resumes.
+    if (!s.sample) this.live.update(s.id, (l) => (l.delivering = true));
+    try {
+      return await this.answerQueued(s, q, answer);
+    } finally {
+      // A delivery still running (or about to run again) ends it instead.
+      if (!this.resuming.has(s.id) && !this.deliverAgain.has(s.id)) this.endDelivering(s.id);
+    }
+  }
+
+  private async answerQueued(s: SessionRow, q: { id: string; question: string; changeId?: string }, answer: string) {
     // Queue the answer before resolving the question, so a Stop hook arriving in
     // between always sees either the open question or the pending answer.
     if (!s.sample) await this.repo.queueMessage(s.id, `The person answered your question "${q.question}": ${answer}\n\nCarry on from here.`);
