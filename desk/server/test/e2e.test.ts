@@ -179,6 +179,47 @@ describe.skipIf(!HAS_ENGINE)("desk end to end, with a fake claude", () => {
     expect(await card(id)).toBeUndefined();
   });
 
+  it("an answer that starts a copy of the session: the desk follows the copy instead of calling it stopped", async () => {
+    const { id } = await post("/sessions", { task: "Write a README intro. [scenario:ask] [copy-on-resume]", projectId, place: "worktree" });
+    await until("the question", async () => (await card(id))?.state === "asking");
+    const short = (await until("the real session id", () => shortIdOf(id)))!;
+    await until("the fake session to end its turn", async () => turnOver(short));
+    await new Promise((r) => setTimeout(r, 1000));
+    await post(`/sessions/${id}/answer`, { answer: "Friendly" });
+    const states = new Set<string>();
+    await until("Ready to review", async () => {
+      const c = await card(id);
+      if (c) states.add(c.state);
+      return c?.column === "review";
+    });
+    const copy = agents().find((a) => a.copyOf === short);
+    expect(copy).toBeTruthy();
+    expect(turnOver(short)).toBe(true); // the original is still alive and idle
+    expect((await sessionPage(id)).card.claudeId).toBe(copy.sessionId);
+    expect([...states]).not.toContain("idle");
+    await post(`/sessions/${id}/close`);
+  });
+
+  it("a session started in Auto mode keeps it when it is resumed", async () => {
+    const { permissionMode: deskDefault } = await api<{ permissionMode: string }>("/sessions");
+    await expect(post("/sessions", { task: "Nope. [scenario:finish]", projectId, place: "here", permissionMode: "yolo" })).rejects.toThrow(/400/);
+    const { id } = await post("/sessions", { task: "Quick one. [scenario:finish]", projectId, place: "worktree", permissionMode: "auto" });
+    await until("Ready to review", async () => (await card(id))?.column === "review");
+    const short = (await shortIdOf(id))!;
+    expect(agents().find((a) => a.id === short).wiring.permissionMode).toBe("auto");
+    await until("the turn to end", async () => turnOver(short));
+    await post(`/sessions/${id}/change`, { text: "Make it shorter." });
+    await until("the change to be done", async () => transcript(short).some((x) => /Make it shorter/.test(x.resumedWith ?? "")));
+    expect(agents().find((a) => a.id === short).wiring.permissionMode).toBe("auto");
+    await post(`/sessions/${id}/close`);
+    // Without a choice, a session gets the desk's default.
+    const plain = await post("/sessions", { task: "Quick one. [scenario:finish]", projectId, place: "worktree" });
+    const plainShort = (await until("the real session id", () => shortIdOf(plain.id)))!;
+    expect(agents().find((a) => a.id === plainShort).wiring.permissionMode).toBe(deskDefault);
+    await until("Ready to review", async () => (await card(plain.id))?.column === "review");
+    await post(`/sessions/${plain.id}/close`);
+  });
+
   it("M3: a message to a working session arrives in its next tool response or hook", async () => {
     const { id } = await post("/sessions", { task: "Keep busy. [scenario:slow]", projectId, place: "here" });
     await until("working", async () => (await card(id))?.state === "working" && (await sessionPage(id)).changes.length > 0);

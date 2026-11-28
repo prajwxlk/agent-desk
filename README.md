@@ -30,7 +30,7 @@ npm run desk:seed
 
 1. On Home, click **+** next to Projects (or **New project** in the New session dialog). Start a fresh repo in `projects/`, clone a URL into it, or link a folder anywhere on disk.
 2. **Claude Code must trust the project folder once.** The first time, run `claude` in that folder and accept the trust prompt. If you forget, the session shows under Needs you with the command to copy and a **Try again** button.
-3. **New session**: describe the task, pick the project and where it runs. *Here* edits the folder directly; *New worktree* lets Claude Code move into `.claude/worktrees/` before editing; *Cloud* launches `claude --cloud` and links out (cloud sessions cannot report to a desk on your machine).
+3. **New session**: describe the task, pick the project and where it runs. *Here* edits the folder directly; *New worktree* lets Claude Code move into `.claude/worktrees/` before editing; *Cloud* launches `claude --cloud` and links out (cloud sessions cannot report to a desk on your machine). *Permissions* picks *Ask for commands* (`acceptEdits`) or *Auto* (`auto`: Claude Code approves safe steps itself), kept for the life of the session.
 
 The session appears under Running with its live activity line, moves to Needs you when it asks something, and to Ready to review when it calls `desk_finish`.
 
@@ -62,7 +62,7 @@ agent-desk/
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `permissionMode` | `acceptEdits` | Permission mode for desk-started sessions. Edits run; shell commands ask, and you answer under Needs you. `auto` or `bypassPermissions` stop fewer times. |
+| `permissionMode` | `acceptEdits` | Default permission mode for desk-started sessions; New session can pick *Auto* instead. Edits run; shell commands ask, and you answer under Needs you. `auto` or `bypassPermissions` stop fewer times. |
 | `merge` | `open` | **Merge the pull request** opens the PR page. Set `gh` to have the desk run `gh pr merge`. |
 | `model` | (Claude Code's default) | Model for desk-started sessions, for example `sonnet`. |
 | `pollMs` | `2000` | How often the desk reads `claude agents --json`. |

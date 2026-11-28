@@ -93,6 +93,7 @@ export async function startDeskServer(opts: DeskServerOptions = {}) {
         actions,
         hub,
         permissions,
+        permissionMode: config.permissionMode,
         engineReady: () => engine.ready,
         backup: () => backup(engine),
         version: () => ({ engineCommit: pin.commit.slice(0, 12), surface: pin.surface, watcher: watcher?.lastError ? `failing: ${watcher.lastError}` : "ok" }),

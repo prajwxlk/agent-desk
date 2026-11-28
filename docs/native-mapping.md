@@ -95,6 +95,7 @@ Child records were the alternative. They would make each check linkable, but not
 | `desk.cwd` | Working folder the session was started in |
 | `desk.place` | `here`, `worktree` or `cloud` |
 | `desk.task` | The task text it was started with |
+| `desk.permission_mode` | `claude --permission-mode` picked in New session; unset means `permissionMode` in `desk.config.json` |
 | `desk.finished_at`, `desk.summary`, `desk.pr_url`, `desk.tests` | Set by `desk_finish` |
 | `desk.cloud_url` | Cloud sessions only |
 

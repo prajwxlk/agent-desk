@@ -6,10 +6,10 @@
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type {
-  ActivityDTO, NoteDTO, PermissionDTO, ProjectDTO, SessionCardDTO, SessionPageDTO, StreamEvent,
+  ActivityDTO, NoteDTO, PermissionDTO, PermissionMode, ProjectDTO, SessionCardDTO, SessionPageDTO, StreamEvent,
 } from "@server/types";
 
-export type { ActivityDTO, NoteDTO, ProjectDTO, SessionCardDTO, SessionPageDTO };
+export type { ActivityDTO, NoteDTO, PermissionMode, ProjectDTO, SessionCardDTO, SessionPageDTO };
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number) {
@@ -29,12 +29,12 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
-  sessions: () => call<{ cards: SessionCardDTO[]; projects: ProjectDTO[] }>("/sessions"),
+  sessions: () => call<{ cards: SessionCardDTO[]; projects: ProjectDTO[]; permissionMode: PermissionMode }>("/sessions"),
   session: (id: string) => call<SessionPageDTO>(`/sessions/${id}`),
   context: () => call<NoteDTO[]>("/context"),
   projects: () => call<ProjectDTO[]>("/projects"),
   permissions: () => call<Array<PermissionDTO & { sessionId: string }>>("/permissions"),
-  start: (b: { task: string; projectId: string; place: string }) => call<{ id: string }>("/sessions", { method: "POST", body: JSON.stringify(b) }),
+  start: (b: { task: string; projectId: string; place: string; permissionMode?: PermissionMode }) => call<{ id: string }>("/sessions", { method: "POST", body: JSON.stringify(b) }),
   answer: (id: string, b: { questionId?: string; answer: string }) => call(`/sessions/${id}/answer`, { method: "POST", body: JSON.stringify(b) }),
   message: (id: string, text: string) => call<{ delivered: boolean; queued: boolean }>(`/sessions/${id}/message`, { method: "POST", body: JSON.stringify({ text }) }),
   change: (id: string, text: string) => call(`/sessions/${id}/change`, { method: "POST", body: JSON.stringify({ text }) }),

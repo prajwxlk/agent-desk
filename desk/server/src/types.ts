@@ -4,6 +4,8 @@
  */
 
 export type Place = "here" | "worktree" | "cloud";
+/** Values of `claude --permission-mode`. */
+export type PermissionMode = "default" | "acceptEdits" | "auto" | "plan" | "bypassPermissions" | "dontAsk" | "manual";
 export type Column = "needs" | "running" | "review" | "ended";
 
 /** Where a session stands, combining Claude Code's live state with what Native holds. */

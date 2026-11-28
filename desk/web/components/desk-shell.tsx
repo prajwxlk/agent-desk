@@ -7,7 +7,7 @@ import * as React from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { FolderOpen, Trash2 } from "lucide-react";
-import { api, useContextNotes, useDeskMutation, useDeskStream, useSessions } from "@/lib/api";
+import { api, useContextNotes, useDeskMutation, useDeskStream, useSessions, type PermissionMode } from "@/lib/api";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
@@ -199,16 +199,36 @@ function ContextSheet({
 
 // ---------------------------------------------------------------- New session
 
-const MODES: Array<{ id: Place; label: string; hint: string }> = [
+type Choice<T extends string> = { id: T; label: string; hint: string };
+
+const MODES: Array<Choice<Place>> = [
   { id: "here", label: "Here", hint: "Your current folder" },
   { id: "worktree", label: "New worktree", hint: "An isolated copy of the repo" },
   { id: "cloud", label: "Cloud", hint: "Keeps running when this computer is off" },
 ];
 
-export function PlacePicker({ value, onChange, modes = MODES }: { value: Place; onChange: (p: Place) => void; modes?: typeof MODES }) {
+/** How each `claude --permission-mode` reads in New session. */
+const PERMISSION_LABELS: Record<PermissionMode, Omit<Choice<PermissionMode>, "id">> = {
+  acceptEdits: { label: "Ask for commands", hint: "Edits run; shell commands wait for you" },
+  auto: { label: "Auto", hint: "Claude Code approves safe steps itself" },
+  plan: { label: "Plan first", hint: "Proposes a plan before changing anything" },
+  bypassPermissions: { label: "Skip all checks", hint: "Nothing waits for you" },
+  dontAsk: { label: "Don't ask", hint: "Anything not pre-approved is refused" },
+  default: { label: "Ask for everything", hint: "Edits and commands wait for you" },
+  manual: { label: "Ask for everything", hint: "Edits and commands wait for you" },
+};
+
+/** Ask for commands and Auto, plus the desk's default mode when it is neither. */
+function permissionChoices(deskDefault: PermissionMode): Array<Choice<PermissionMode>> {
+  const ids: PermissionMode[] = ["acceptEdits", "auto"];
+  if (!ids.includes(deskDefault)) ids.push(deskDefault);
+  return ids.map((id) => ({ id, ...PERMISSION_LABELS[id] }));
+}
+
+function ChoicePicker<T extends string>({ label, value, onChange, choices }: { label: string; value: T; onChange: (v: T) => void; choices: Array<Choice<T>> }) {
   return (
-    <div role="radiogroup" aria-label="Run in" className="grid grid-cols-3 gap-2">
-      {modes.map((m) => {
+    <div role="radiogroup" aria-label={label} className={cn("grid gap-2", choices.length === 2 ? "grid-cols-2" : "grid-cols-3")}>
+      {choices.map((m) => {
         const on = value === m.id;
         return (
           <button
@@ -218,9 +238,9 @@ export function PlacePicker({ value, onChange, modes = MODES }: { value: Place; 
             aria-checked={on}
             onClick={() => onChange(m.id)}
             onKeyDown={(e) => {
-              const i = modes.findIndex((x) => x.id === value);
-              if (e.key === "ArrowRight" || e.key === "ArrowDown") (e.preventDefault(), onChange(modes[(i + 1) % modes.length]!.id));
-              if (e.key === "ArrowLeft" || e.key === "ArrowUp") (e.preventDefault(), onChange(modes[(i + modes.length - 1) % modes.length]!.id));
+              const i = choices.findIndex((x) => x.id === value);
+              if (e.key === "ArrowRight" || e.key === "ArrowDown") (e.preventDefault(), onChange(choices[(i + 1) % choices.length]!.id));
+              if (e.key === "ArrowLeft" || e.key === "ArrowUp") (e.preventDefault(), onChange(choices[(i + choices.length - 1) % choices.length]!.id));
             }}
             tabIndex={on ? 0 : -1}
             className={cn(
@@ -235,6 +255,10 @@ export function PlacePicker({ value, onChange, modes = MODES }: { value: Place; 
       })}
     </div>
   );
+}
+
+export function PlacePicker({ value, onChange, modes = MODES }: { value: Place; onChange: (p: Place) => void; modes?: typeof MODES }) {
+  return <ChoicePicker label="Run in" value={value} onChange={onChange} choices={modes} />;
 }
 
 function NewSessionDialog({
@@ -255,13 +279,16 @@ function NewSessionDialog({
   const [task, setTask] = React.useState("");
   const [projectId, setProjectId] = React.useState("");
   const [place, setPlace] = React.useState<Place>("worktree");
+  const deskDefault = sessions.data?.permissionMode ?? "acceptEdits";
+  const [permissionMode, setPermissionMode] = React.useState<PermissionMode>(deskDefault);
   React.useEffect(() => {
     if (!open) return;
     setTask(prefill.task ?? "");
     setProjectId(prefill.projectId ?? projects[0]?.id ?? "");
+    setPermissionMode(deskDefault);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
-  const start = useDeskMutation((b: { task: string; projectId: string; place: Place }) => api.start(b), {
+  const start = useDeskMutation((b: { task: string; projectId: string; place: Place; permissionMode?: PermissionMode }) => api.start(b), {
     onSuccess: (out, b) => {
       onOpenChange(false);
       const where = { here: "here, in your current folder", worktree: "in a new worktree", cloud: "in the cloud" }[b.place];
@@ -275,7 +302,7 @@ function NewSessionDialog({
       <DialogContent showCloseButton={false} className="w-[540px] max-w-[calc(100%-2rem)] gap-4 rounded-[14px] p-6 sm:max-w-[540px]">
         <div>
           <DialogTitle className="text-lg font-semibold">New session</DialogTitle>
-          <DialogDescription className="mt-1 text-sm text-desk-quiet">Describe the task and choose where it runs.</DialogDescription>
+          <DialogDescription className="mt-1 text-sm text-desk-quiet">Describe the task, where it runs and what it may do without asking.</DialogDescription>
         </div>
         <form
           className="flex flex-col gap-4"
@@ -283,7 +310,7 @@ function NewSessionDialog({
             e.preventDefault();
             if (!task.trim()) return toast.error("Describe the task first.");
             if (!projectId) return toast.error("Add a project first.");
-            start.mutate({ task, projectId, place });
+            start.mutate({ task, projectId, place, permissionMode: place === "cloud" ? undefined : permissionMode });
           }}
         >
           <div className="flex flex-col gap-1.5">
@@ -337,6 +364,12 @@ function NewSessionDialog({
             <div className="text-sm font-medium">Run in</div>
             <PlacePicker value={place} onChange={setPlace} />
           </div>
+          {place !== "cloud" && (
+            <div className="flex flex-col gap-1.5">
+              <div className="text-sm font-medium">Permissions</div>
+              <ChoicePicker label="Permissions" value={permissionMode} onChange={setPermissionMode} choices={permissionChoices(deskDefault)} />
+            </div>
+          )}
           <div className="flex justify-end gap-2">
             <DialogClose asChild>
               <OutlineButton>Cancel</OutlineButton>

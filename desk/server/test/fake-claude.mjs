@@ -18,6 +18,10 @@
  *                     (the gate sends it back), then after picture and finish
  *   permission        plan, then wait on a permission request for a shell command
  *   slow              plan, then keep working (activity) for a long time
+ *
+ * With "[copy-on-resume]" in the prompt, resuming the session while it is still
+ * alive starts a copy under a new id, as Claude Code 2.1.283 does, and the copy
+ * takes a moment to start and sends no SessionStart.
  */
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync } from "node:fs";
@@ -126,7 +130,13 @@ if (args.includes("--bg")) {
       console.error(`No conversation found with session ID: ${resumeId}`);
       process.exit(1);
     }
-    update(a.id, { state: "working", status: "busy", prompt: prompt(args), wiring });
+    if (/\[copy-on-resume\]/.test(a.firstPrompt) && a.state === "blocked" && a.status === "idle") {
+      const original = a;
+      const sessionId = randomUUID();
+      a = { ...original, id: sessionId.slice(0, 8), sessionId, copyOf: original.id, startedAt: Date.now(), state: "working", status: "busy", prompt: prompt(args), wiring };
+      save([...load(), a]);
+      console.log(`note: session ${original.id} is already running in the background, so this started a copy as ${a.id}. \`claude attach ${original.id}\` opens the original.`);
+    } else update(a.id, { state: "working", status: "busy", prompt: prompt(args), wiring });
   } else {
     const sessionId = randomUUID();
     a = {
@@ -236,7 +246,8 @@ async function runScenario(id, resumed) {
 
   // On a real `--bg` start (2.1.283) no SessionStart reached the desk, so the
   // desk learns the real session id from `claude agents`. Send it on resume only.
-  if (resumed) await hook("SessionStart", { source: "resume" });
+  if (resumed && a.copyOf) await pause(1500);
+  else if (resumed) await hook("SessionStart", { source: "resume" });
   if (resumed) {
     note({ resumedWith: a.prompt });
     await pause(speed);
