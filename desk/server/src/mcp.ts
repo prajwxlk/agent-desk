@@ -1,8 +1,8 @@
 /**
- * The seven desk tools, served over streamable HTTP. Each session gets its own
+ * The eight desk tools, served over streamable HTTP. Each session gets its own
  * address, /mcp/<token>, so every call is tied to its session.
  *
- * Sessions never see Native's own tools: these seven are all they get.
+ * Sessions never see Native's own tools: these eight are all they get.
  */
 import express, { type Request, type Response } from "express";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -72,14 +72,23 @@ export class DeskTools {
       const row = await this.repo.createItem({ sessionId: s.id, origin: "asked", title: t.title.trim(), position: ++pos, visible: t.visible });
       ids[t.title] = row.id;
     }
-    const [notes, decisions] = await Promise.all([this.repo.notesFor(s.id), this.repo.listDecisions(s.projectId)]);
+    const [notes, decisions, working] = await Promise.all([this.repo.notesFor(s.id), this.repo.listDecisions(s.projectId), this.repo.workingNow(s.id)]);
     return this.withMessages(s, {
       ok: true,
       task_ids: ids,
       context_notes: notes.map((n) => ({ title: n.title, scope: n.scope, body: n.body })),
       earlier_decisions: decisions.map((d) => ({ question: d.question ?? d.title, answer: d.answer, decided: d.createdAt })),
-      next: "Follow the context notes and earlier decisions. Report each task with desk_task as you start and finish it.",
+      working_now: working,
+      next:
+        "Follow the context notes and earlier decisions. Report each task with desk_task as you start and finish it." +
+        (working.length ? " Other sessions are working in this project now (working_now): use desk_recall before changing files they touch." : ""),
     });
+  }
+
+  async recall(sessionId: string, a: { query: string; files?: string[]; scope?: "project" | "all" }): Promise<Reply> {
+    const s = await this.session(sessionId);
+    const out = await this.repo.recall(s.id, a);
+    return this.withMessages(s, { ...out });
   }
 
   async task(
@@ -216,6 +225,8 @@ const DESCRIPTIONS = {
   desk_shot: "Capture a screenshot of a running page, filed under a task as its before or after picture. Take before before touching anything visible, and after when that task is done.",
   desk_ask: "Ask the person for a decision: the question, one sentence of context, 2 to 4 options each with its consequence, and the one you recommend. Then end your turn; the answer arrives as your next message. Never use the built-in question dialog.",
   desk_finish: "Call when every planned task is done, instead of just stopping. A short summary, whether tests pass, and the pull request URL if you opened one.",
+  desk_recall:
+    "Look up earlier and parallel work in this project: the person's decisions, context notes, changes and parked items from other sessions, who touched given files, and which sessions are working now. Plain words.",
 };
 
 function buildServer(tools: DeskTools, sessionId: string): McpServer {
@@ -322,6 +333,18 @@ function buildServer(tools: DeskTools, sessionId: string): McpServer {
       },
     },
     (a) => handle(() => tools.finish(sessionId, a))(),
+  );
+  server.registerTool(
+    "desk_recall",
+    {
+      description: DESCRIPTIONS.desk_recall,
+      inputSchema: {
+        query: z.string().min(1).describe("What you want to know, in plain words."),
+        files: z.array(z.string()).max(20).optional().describe("Files you mean to change, relative to the project."),
+        scope: z.enum(["project", "all"]).optional().describe("This project (default) or all projects."),
+      },
+    },
+    (a) => handle(() => tools.recall(sessionId, a))(),
   );
   return server;
 }

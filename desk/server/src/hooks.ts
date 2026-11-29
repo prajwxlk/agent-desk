@@ -103,8 +103,9 @@ export function describeTool(tool: string, input: any, cwd?: string): ActivityDT
       desk_shot: `Captured the ${input?.when ?? ""} picture`,
       desk_ask: "Asked you a question",
       desk_finish: "Reported that it is done",
+      desk_recall: "Looked up earlier work",
     };
-    return { at, line: `${t} ${short(input?.task ?? input?.title ?? input?.url ?? "", 80)}`.trim(), text: label[t] ?? t };
+    return { at, line: `${t} ${short(input?.task ?? input?.title ?? input?.url ?? input?.query ?? "", 80)}`.trim(), text: label[t] ?? t };
   }
   return { at, line: `${tool} ${short(JSON.stringify(input ?? {}), 80)}`, text: `Used ${tool}` };
 }

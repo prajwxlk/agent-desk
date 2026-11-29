@@ -99,6 +99,6 @@ Also useful while working on the desk:
 
 ## How it fits together
 
-The web app talks only to the desk server. The desk server is the only process that opens the database: it owns the Native engine (`mcp-stdio`, one writer per database file, enforced with a pid lock in `data/`), runs the `claude` CLI, serves the seven desk tools to sessions over MCP at a per-session address, and receives their hooks. Sessions never see Native's own tools. Anything that must outlive a session is a Native record; live state (the activity line, whether the CLI says a session is working) comes from Claude Code and is never stored.
+The web app talks only to the desk server. The desk server is the only process that opens the database: it owns the Native engine (`mcp-stdio`, one writer per database file, enforced with a pid lock in `data/`), runs the `claude` CLI, serves the eight desk tools to sessions over MCP at a per-session address, and receives their hooks. Sessions never see Native's own tools. Anything that must outlive a session is a Native record; live state (the activity line, whether the CLI says a session is working) comes from Claude Code and is never stored.
 
 The engine is AGPL-3.0-only and runs unmodified as a separate process. Get proper advice before distributing anything built on it.

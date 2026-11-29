@@ -20,6 +20,7 @@
  *   stranded          plan, then wait at a permission prompt no hook reported (only the
  *                     transcript in $CLAUDE_CONFIG_DIR shows the call); on resume, run it again
  *   slow              plan, then keep working (shell commands, now and then a Read) for a long time
+ *   recall:<query>    plan, look up <query> (and README.md) with desk_recall, finish
  *
  * With "[copy-on-resume]" in the prompt, resuming the session while it is still
  * alive starts a copy under a new id, as Claude Code 2.1.283 does, and the copy
@@ -314,8 +315,18 @@ async function runScenario(id, resumed) {
     checks: ["The README has an intro paragraph", "The wording was chosen by the person"],
     tasks: [{ title: scenario.startsWith("shots:") ? "Change the page" : "Write the README section", visible: scenario.startsWith("shots:") }],
   });
-  note({ contextNotes: begin.out?.context_notes });
+  note({ contextNotes: begin.out?.context_notes, workingNow: begin.out?.working_now });
   await pause(speed);
+
+  if (scenario.startsWith("recall:")) {
+    const r = await tool("desk_recall", { query: scenario.slice("recall:".length), files: ["README.md"] });
+    note({ recall: r.out });
+    await tool("desk_task", { task: "Write the README section", status: "done", files: ["README.md"] });
+    await tool("desk_finish", { summary: "Looked up earlier work first.", tests: "none" });
+    await stop();
+    end();
+    return;
+  }
 
   if (scenario === "permission") {
     await tool("desk_task", { task: "Write the README section", status: "started", doing: "Running the build", approach: "It needs to run a shell command first." });

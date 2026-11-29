@@ -255,6 +255,7 @@ Served at `/mcp/<token>`, stateless streamable HTTP (`enableJsonResponse`), one 
 | `desk_shot` | url, when before/after, task, label?, width?, height? | Playwright capture into the change's pair |
 | `desk_ask` | question, context, options[2..4]{title, consequence}, recommended?, task? | records the question, blocks the task and session, tells the session to end its turn (or to carry on if the answer already arrived) |
 | `desk_finish` | summary, tests pass/fail/none, pr_url?, checks_met? | refuses while a question is open; sets finished; warns about planned tasks not done |
+| `desk_recall` (added 2026-11-29) | query, files?, scope project/all | Native full-text search for earlier decisions, notes, changes, items and goals; `working_now`; who touched each file. See `docs/native-mapping.md`, "Recall" |
 
 rules.md tells sessions: call `desk_begin` before any edit; report tasks with `desk_task` (doing/approach when starting); `desk_finish` instead of just stopping; stay on planned tasks; `desk_found` (fix only if small, safe, in a file already being changed; else park with goal + description); `desk_suggest`; never start parked/suggested work unless told; never use the built-in question dialog; `desk_ask` then end the turn (unless the answer is already in the response); before/after pictures for visible changes, `visible: false` otherwise; act on `message_from_person`.
 

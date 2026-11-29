@@ -395,6 +395,45 @@ describe.skipIf(!HAS_ENGINE)("desk end to end, with a fake claude", () => {
     expect(p.notes.length).toBe(2);
   });
 
+  it("recall: a later session finds an earlier decision through Native's search, and sees who is working now", async () => {
+    const proj = await post("/projects", { mode: "new", name: "Recall site" });
+    // An earlier session changed README.md, asked a question, and the person answered it.
+    const earlier = await desk!.repo.createSession({ projectId: proj.id, title: "Draft the intro", task: "Draft the intro", place: "here", cwd: proj.path, claudeSessionId: crypto.randomUUID() });
+    const change = await desk!.repo.createItem({ sessionId: earlier.id, origin: "asked", title: "Write the intro", lifecycle: "completed", files: ["README.md"] });
+    await desk!.repo.createQuestion(earlier.id, {
+      question: "Formal or friendly tone for the README?",
+      context: "The project is used by companies.",
+      options: [
+        { title: "Friendly", consequence: "Matches the code comments." },
+        { title: "Formal", consequence: "Reads better for companies." },
+      ],
+      changeId: change.id,
+    });
+    await post(`/sessions/${earlier.id}/answer`, { answer: "Friendly, with no jargon" });
+    await post(`/sessions/${earlier.id}/close`); // never launched; keep it out of the restart check
+    // Another session is at work in the same project.
+    const slow = await post("/sessions", { task: "Tidy the docs. [scenario:slow]", projectId: proj.id, place: "here" });
+    await until("the slow session to start its task", async () => (await desk!.repo.listItems(slow.id)).find((i) => i.lifecycle === "in_progress" && i.doing));
+
+    const { id } = await post("/sessions", { task: "Write the README. [scenario:recall:README tone]", projectId: proj.id, place: "worktree" });
+    await until("finished", async () => (await card(id))?.column === "review");
+    const t = transcript((await shortIdOf(id))!);
+    const recall = t.find((x) => x.recall)!.recall;
+    expect(recall.matches[0]).toMatchObject({ kind: "decision", title: "Formal or friendly tone for the README?", session: "Draft the intro", status: "decided" });
+    expect(recall.matches[0].excerpt).toMatch(/^Answer: Friendly, with no jargon\. Context: The project is used by companies\./);
+    // Only the other session still at work: not the closed one, not itself.
+    const working = [
+      { session: "Tidy the docs", goal: "Make the README explain the project in one paragraph.", task: "Write the README section", doing: "Writing the README introduction", files: [] },
+    ];
+    expect(recall.working_now).toEqual(working);
+    expect(t.find((x) => x.workingNow)?.workingNow).toEqual(working);
+    expect(recall.files["README.md"]).toEqual([expect.objectContaining({ session: "Draft the intro", task: "Write the intro", status: "done" })]);
+    expect(JSON.stringify(recall).length).toBeLessThan(3000);
+
+    await post(`/sessions/${slow.id}/stop`);
+    await until("stopped", async () => ["stopped", "idle"].includes((await card(slow.id))?.state ?? ""));
+  });
+
   it("M3: an untrusted folder shows the one-time command instead of failing silently", async () => {
     const proj = await post("/projects", { mode: "new", name: "Untrusted repo" });
     writeFileSync(join(proj.path, ".untrusted"), "");

@@ -203,3 +203,33 @@ decision     relates_to  session
 ## How reads work
 
 The desk reads with `sql_read.query_sql` over the logical relations `records`, `facet_values` and `links`: one query for every session card, a few for a session page. Writes go through `records_write.create_record` / `update_record` and `records_lifecycle.archive_record`. Every call carries the `run_key` the engine's `bootstrap` returned, so one desk server process is one inspectable run in Native.
+
+## Recall (`desk_recall`)
+
+A working session can ask about earlier and parallel work at any time with `desk_recall` (plain words, optional files, scope `project` or `all`). Probed on a scratch database at `c4edccfba9c9`.
+
+**Text matching is Native's own search: `records_read.search {query, scope, limit}`.** It is FTS5 over record names and bodies (`porter unicode61`, so "prices" matches "pricing"), ranked by a corpus-independent score (lower is better; a name hit outranks a body hit), with a snippet that marks matched words in `[brackets]`. `scope` is a record address whose subtree bounds the search. When fewer than five records match, it adds `near_misses`: `name_prefix` (a typed prefix of a name word), `name_infix` (mid-word name matches, such as camelCase identifiers) and `tree_siblings`. Each call took 2 to 3 ms on the debug build.
+
+Why `search` and not SQL: the FTS tables (`records_fts`, `records_name_idx`) are not part of `query_sql`'s logical catalog, and `query_record` only has `name_contains`, a substring filter on names.
+
+**What the desk does with it** (`recall` block in `repo.ts`, shaping in `src/recall.ts`):
+
+1. Native ANDs every word (`"what did we decide about annual prices"` finds nothing; `"annual prices"` finds the decision). So the desk drops small words ("what", "did", "about", …) and keeps at most six.
+2. One `search` with all the words, scoped to the project's folder and to the Context folder (scope `all`: the desk root). If that finds fewer than 8 desk records, one `search` per word.
+3. Hits are merged: records that match more of the words first, full-text hits before near misses (`name_prefix` and `name_infix`, taken from one-word searches only; `tree_siblings` are not matches), then Native's score.
+4. The cached desk graph keeps only desk records in scope (decisions, context notes, tasks and found or suggested items, goals and sessions; never the asking session's own plan) and shapes at most 8 of them: kind, title, session, excerpt of at most 240 characters, when, status, and files for tasks.
+
+**What Native's index holds, and what it does not.** Names and bodies only:
+
+| Record | Searchable text |
+| --- | --- |
+| Decision | name "question: answer"; body with the question, its context and the answer |
+| Context note | title and body |
+| Session | title; body = the task it was started with |
+| Goal | the sentence and the checklist |
+| Change | title only (its body is empty) |
+| Found or suggested item | title and description (body) |
+
+Not searchable: `summary` (a found or suggested item's goal) and every facet: `desk.note`, `desk.doing`, `desk.approach`, `desk.files`, `desk.found`, `desk.did`. A task is found by its title, not by what it said it was doing, though the excerpt shows `doing`, `approach` and `note`. Open questions are comments in Unfiled, outside the project's subtree; once answered they are found as decisions.
+
+**Files and working now come from the graph, not from search.** For each path given, the tasks whose `desk.files` list it (a relative path matches an absolute or longer one that ends with it), newest first. `working_now` (also returned by `desk_begin`) lists the other sessions of the same project that are not finished, closed, merged, stopped or ended: title, goal, current task and its `doing` line, and files reported so far. Each entry leaves room for `holding`, the files a session has claimed, which the file-claims work fills in.

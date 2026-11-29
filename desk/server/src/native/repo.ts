@@ -9,6 +9,24 @@
  */
 import { randomUUID } from "node:crypto";
 import type { EngineClient } from "../engine.ts";
+import {
+  MATCH_LIMIT,
+  NOTHING_MATCHED,
+  decisionMatch,
+  fileHistory,
+  goalMatch,
+  itemMatch,
+  itemStatus,
+  noteMatch,
+  rankHits,
+  relativePath,
+  searchTerms,
+  workingNow,
+  type RecallMatch,
+  type RecallResult,
+  type SearchHit,
+  type WorkingNow,
+} from "../recall.ts";
 
 // ---------------------------------------------------------------- rows
 
@@ -923,21 +941,25 @@ export class DeskRepo {
     return d;
   }
 
+  private toDecision(r: Rec, g: Graph): DecisionRow {
+    return {
+      id: r.id,
+      projectId: r.homeId ?? "",
+      title: r.name,
+      question: r.f.question,
+      answer: r.f.answer ?? "",
+      sessionId: g.targets(r.id, "relates_to", "session")[0]?.id,
+      questionId: g.targets(r.id, "relates_to", "question")[0]?.id,
+      createdAt: r.createdAt,
+    };
+  }
+
   async listDecisions(projectId?: string): Promise<DecisionRow[]> {
     const g = await this.load();
     return g
       .byRole("answer")
       .filter((r) => !projectId || r.homeId === projectId)
-      .map((r) => ({
-        id: r.id,
-        projectId: r.homeId ?? "",
-        title: r.name,
-        question: r.f.question,
-        answer: r.f.answer ?? "",
-        sessionId: g.targets(r.id, "relates_to", "session")[0]?.id,
-        questionId: g.targets(r.id, "relates_to", "question")[0]?.id,
-        createdAt: r.createdAt,
-      }))
+      .map((r) => this.toDecision(r, g))
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   }
 
@@ -1156,6 +1178,128 @@ export class DeskRepo {
   async archiveNote(id: string): Promise<void> {
     await this.archive(id, "the person removed this context note");
     this.onChange?.({ role: "context", id });
+  }
+
+  // --- recall ---
+  //
+  // desk_recall: a working session asks about earlier and parallel work.
+  // The words are matched by Native's own full-text search
+  // (records_read.search: FTS5 over record names and bodies, stemmed, ranked,
+  // scoped to a folder's subtree). Native's index holds names and bodies only,
+  // not summaries or facets, so a task is found by its title and description,
+  // not by its note, approach or files; files are looked up in the desk graph.
+  // The graph then keeps the desk records in scope, and src/recall.ts shapes them.
+
+  /** One call to Native's search. Near misses (name prefixes, mid-word name matches) only when asked. */
+  private async searchNative(query: string, scope: string | undefined, limit: number, nearMisses: boolean): Promise<SearchHit[]> {
+    const r = await this.engine.exec<any>("records_read", "search", { query, limit, ...(scope ? { scope } : {}) });
+    const hits: SearchHit[] = (r.hits ?? []).map((h: any) => ({ id: String(h.id), score: Number(h.score ?? 0), snippet: h.snippet || undefined }));
+    if (nearMisses)
+      for (const h of [...(r.near_misses?.name_prefix ?? []), ...(r.near_misses?.name_infix ?? [])])
+        hits.push({ id: String(h.id), score: Number(h.score ?? 0), weak: true });
+    return hits;
+  }
+
+  /** Other sessions of the same project still at work. */
+  async workingNow(sessionId: string): Promise<WorkingNow[]> {
+    const me = await this.getSession(sessionId);
+    if (!me) return [];
+    const g = await this.load();
+    return workingNow(
+      me,
+      g.byRole("session").map((r) => this.toSession(r)),
+      (s) => {
+        const goal = g.sources(s.id, "relates_to", "goal")[0];
+        return { goal: goal ? this.toGoal(goal, s.id) : null, items: g.sources(s.id, "part_of", "item").map((r) => this.toItem(r, g)) };
+      },
+    );
+  }
+
+  async recall(sessionId: string, a: { query: string; files?: string[]; scope?: "project" | "all" }): Promise<RecallResult> {
+    const me = await this.getSession(sessionId);
+    if (!me) throw new Error(`no session ${sessionId}`);
+    const g = await this.load();
+    const everywhere = a.scope === "all";
+    const projects = new Map(g.byRole("project").map((r) => [r.id, this.toProject(r)]));
+    const sessions = new Map(g.byRole("session").map((r) => [r.id, this.toSession(r)]));
+
+    const sessionOf = (r: Rec): string | undefined => {
+      if (r.role === "session") return r.id;
+      if (r.role === "item") return g.targets(r.id, "part_of", "session")[0]?.id;
+      return g.targets(r.id, "relates_to", "session")[0]?.id; // goal, answer, session note
+    };
+    // Notes for every project live in the Context folder and belong to no project.
+    const projectOf = (r: Rec): string | undefined => (r.role === "context" && (r.f.scope ?? "all") === "all" ? undefined : (r.homeId ?? undefined));
+    const inScope = (r: Rec): boolean => {
+      if (!["answer", "context", "item", "goal", "session"].includes(r.role)) return false;
+      // Its own plan is not earlier work; its own decisions and notes still count.
+      if (sessionOf(r) === me.id && !["answer", "context"].includes(r.role)) return false;
+      const pid = projectOf(r);
+      if (!pid || pid === me.projectId) return true;
+      return everywhere && projects.get(pid)?.source !== "sample";
+    };
+
+    // One search with every word; if that finds too little, one per word.
+    // Project scope searches the project's folder and the Context folder.
+    const roots = everywhere ? [g.byRole("desk-root")[0]?.id] : [me.projectId, ...g.byRole("context-root").map((r) => r.id)];
+    const terms = searchTerms(a.query);
+    const passes: Array<{ terms: string[]; hits: SearchHit[] }> = [];
+    const pass = async (words: string[], limit: number) => {
+      for (const root of roots) passes.push({ terms: words, hits: await this.searchNative(words.join(" "), root, limit, words.length === 1) });
+    };
+    const found = () => rankHits(passes).filter((h) => g.recs.has(h.id) && inScope(g.recs.get(h.id)!)).length;
+    if (terms.length) await pass(terms, 30);
+    if (terms.length > 1 && found() < MATCH_LIMIT) for (const t of terms) await pass([t], 20);
+
+    const matches: RecallMatch[] = [];
+    const seen = new Set<string>();
+    for (const h of rankHits(passes)) {
+      if (matches.length >= MATCH_LIMIT) break;
+      const r = g.recs.get(h.id);
+      if (!r || !inScope(r)) continue;
+      const sid = sessionOf(r);
+      const s = sid ? sessions.get(sid) : undefined;
+      // A session and its goal are one match.
+      const key = r.role === "session" || r.role === "goal" ? `session:${sid}` : r.id;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const pid = projectOf(r);
+      const ctx = { session: s?.title, project: everywhere && pid && pid !== me.projectId ? projects.get(pid)?.name : undefined };
+      if (r.role === "answer") {
+        const d = this.toDecision(r, g);
+        const q = d.questionId ? g.recs.get(d.questionId) : undefined;
+        matches.push(decisionMatch(d, { ...ctx, context: q ? this.toQuestion(q, g).context : undefined }));
+      } else if (r.role === "context") matches.push(noteMatch(this.toNote(r, g), { ...ctx, snippet: h.snippet }));
+      else if (r.role === "item") matches.push(itemMatch(this.toItem(r, g), ctx));
+      else if (s) {
+        const goal = g.sources(s.id, "relates_to", "goal")[0];
+        matches.push(goalMatch(s, goal ? this.toGoal(goal, s.id) : null, ctx));
+      }
+    }
+
+    const out: RecallResult = { matches, working_now: await this.workingNow(me.id) };
+    if (a.files?.length) {
+      const touches = g
+        .byRole("item")
+        .filter(inScope)
+        .map((r) => this.toItem(r, g))
+        .filter((i) => i.files.length)
+        .map((i) => ({
+          files: i.files,
+          session: sessions.get(i.sessionId)?.title ?? "",
+          task: i.title,
+          updatedAt: i.updatedAt,
+          status: itemStatus(i),
+          project: i.projectId !== me.projectId ? projects.get(i.projectId)?.name : undefined,
+        }));
+      const folders = [me.cwd, projects.get(me.projectId)?.path];
+      out.files = fileHistory(
+        a.files.filter((f) => f.trim()).map((f) => ({ key: f.trim(), path: relativePath(f, folders) })),
+        touches,
+      );
+    }
+    if (!matches.length) out.note = NOTHING_MATCHED;
+    return out;
   }
 
   /** Remove every desk record (used by the seed's --reset). Archives; nothing is deleted. */
