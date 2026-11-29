@@ -85,7 +85,7 @@ Writes `data/backups/<time>/` with a verified single-file snapshot of the databa
 npm test
 ```
 
-Runs unit tests and end-to-end tests: the real desk server and Native engine on a throwaway database, with a fake `claude` (`desk/server/test/fake-claude.mjs`) that acts out sessions through the desk tools and hooks. Covers starting, asking, answering, messages, the stop gate, before/after pictures, starting parked items, permission prompts (including prompts held only in Claude Code's dialog), switching the permission mode mid-turn, context notes, backups and recovery after a restart.
+Runs unit tests and end-to-end tests: the real desk server and Native engine on a throwaway database, with a fake `claude` (`desk/server/test/fake-claude.mjs`) that acts out sessions through the desk tools and hooks. Covers starting, asking, answering, messages, the stop gate, before/after pictures, starting parked items, permission prompts (including prompts held only in Claude Code's dialog), switching the permission mode mid-turn, context notes, file claims in Native (a second session's edit refused, "free now", Let it edit, release after a restart), backups and recovery after a restart.
 
 ```bash
 npm run typecheck

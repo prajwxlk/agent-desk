@@ -423,7 +423,8 @@ describe.skipIf(!HAS_ENGINE)("desk end to end, with a fake claude", () => {
     expect(recall.matches[0].excerpt).toMatch(/^Answer: Friendly, with no jargon\. Context: The project is used by companies\./);
     // Only the other session still at work: not the closed one, not itself.
     const working = [
-      { session: "Tidy the docs", goal: "Make the README explain the project in one paragraph.", task: "Write the README section", doing: "Writing the README introduction", files: [] },
+      // It has edited README.md, so it holds that file's claim in Native.
+      { session: "Tidy the docs", goal: "Make the README explain the project in one paragraph.", task: "Write the README section", doing: "Writing the README introduction", files: [], holding: ["README.md"] },
     ];
     expect(recall.working_now).toEqual(working);
     expect(t.find((x) => x.workingNow)?.workingNow).toEqual(working);
@@ -477,6 +478,101 @@ describe.skipIf(!HAS_ENGINE)("desk end to end, with a fake claude", () => {
     // Try again is refused when nothing failed to start.
     await expect(post(`/sessions/${s.id}/retry`)).rejects.toThrow(/409/);
     await post(`/sessions/${s.id}/close`); // never launched; keep it out of the restart check
+  });
+
+  // --- claims ---
+  describe("file claims in Native", () => {
+    let claimsProject = "";
+    let a = "";
+    let b = "";
+    let aShort = "";
+    let bShort = "";
+    const holderOf = async (path: string) => (await desk!.repo.fileHolders()).find((h) => h.file.projectId === claimsProject && h.file.path === path)?.runKey;
+    const runOf = async (id: string) => (await desk!.repo.getSession(id))?.runKey;
+    const holds = async (id: string, path: string) => !!(await sessionPage(id)).files?.held.some((f) => f.path === path);
+
+    it("a second session's edit of the same file is refused by Native, naming the session that holds it", async () => {
+      claimsProject = (await post("/projects", { mode: "new", name: "Claims site" })).id;
+      a = (await post("/sessions", { task: "Restyle the header. [scenario:edit:index.html]", projectId: claimsProject, place: "here" })).id;
+      await until("A to hold index.html", () => holds(a, "index.html"));
+      b = (await post("/sessions", { task: "Fix the footer links. [scenario:edit:index.html]", projectId: claimsProject, place: "here" })).id;
+      const clash = await until("B's clash on Home", async () => (await card(b))?.clash);
+      expect(clash).toMatchObject({ path: "index.html", holderId: a, holderTitle: "Restyle the header" });
+      expect((await card(b))?.column).toBe("running");
+      bShort = (await until("B's real session id", () => shortIdOf(b)))!;
+      aShort = (await shortIdOf(a))!;
+      const refused = await until("B's refused edit", async () => transcript(bShort).find((x) => x.refused));
+      expect(refused.refused).toBe("Edit");
+      expect(refused.reason).toMatch(/^index\.html is being edited by another session on this desk, "Restyle the header", working on "Change index\.html"/);
+      expect(refused.reason).toMatch(/shell commands/);
+      expect(refused.reason).toMatch(/desk_ask/);
+      // B looks the file up: recall says A is editing it, from Native's claims.
+      const recalled = await until("B's lookup", async () => transcript(bShort).find((x) => x.tool === "desk_recall"));
+      expect(recalled.out.being_edited).toEqual({ "index.html": "Restyle the header" });
+      expect(recalled.out.working_now).toEqual([expect.objectContaining({ session: "Restyle the header", holding: ["index.html"] })]);
+      // Native holds the claim under A's own run, not the desk's and not B's.
+      const [aRun, bRun] = [await runOf(a), await runOf(b)];
+      expect(aRun).toMatch(/^[a-z]+-[a-z]+-[0-9a-z]{6}$/);
+      expect(bRun).toMatch(/^[a-z]+-[a-z]+-[0-9a-z]{6}$/);
+      expect(aRun).not.toBe(bRun);
+      expect(await holderOf("index.html")).toBe(aRun);
+      // A file outside the project's repository is never claimed.
+      const settings = JSON.parse(readFileSync(join(process.env.DESK_DATA_DIR!, "sessions", b, "settings.json"), "utf8"));
+      const outside = await fetch(settings.hooks.PreToolUse[0].hooks[0].url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Write", tool_input: { file_path: join(process.env.DESK_TEST_TMP!, "elsewhere.txt") } }),
+      }).then((r) => r.json());
+      expect(outside).toEqual({});
+      expect((await desk!.repo.listFiles(claimsProject)).map((f) => f.path)).toEqual(["index.html"]);
+    });
+
+    it("when the holder finishes, Native releases the file and the waiting session is told it is free and edits it", async () => {
+      await post(`/sessions/${a}/message`, { text: "Wrap up and finish now." });
+      await until("A in Ready to review", async () => (await card(a))?.column === "review");
+      await until("B to edit index.html after it was freed", async () => transcript(bShort).some((x) => x.editedAfterFree === "index.html"));
+      expect(transcript(bShort).some((x) => JSON.stringify(x.out ?? "").includes("index.html is free now. You can edit it."))).toBe(true);
+      expect(await holderOf("index.html")).toBe(await runOf(b));
+      expect(await holds(b, "index.html")).toBe(true);
+      expect(await holds(a, "index.html")).toBe(false);
+      expect((await card(b))?.clash).toBeUndefined();
+      expect(transcript(aShort).some((x) => x.refused)).toBe(false);
+    });
+
+    it("Let it edit hands the file over in Native and tells the waiting session", async () => {
+      const c = (await post("/sessions", { task: "Add a skip link. [scenario:edit:index.html]", projectId: claimsProject, place: "here" })).id;
+      const clash = await until("C's clash", async () => (await card(c))?.clash);
+      expect(clash).toMatchObject({ path: "index.html", holderId: b, holderTitle: "Fix the footer links" });
+      expect((await sessionPage(c)).files?.clashes[0]?.fileId).toBe(clash.fileId);
+      await post(`/sessions/${c}/let-edit`, { fileId: clash.fileId });
+      expect(await holderOf("index.html")).toBe(await runOf(c));
+      expect((await card(c))?.clash).toBeUndefined();
+      expect(await holds(c, "index.html")).toBe(true);
+      expect(await holds(b, "index.html")).toBe(false);
+      const cShort = (await until("C's real session id", () => shortIdOf(c)))!;
+      await until("C to edit index.html", async () => transcript(cShort).some((x) => x.editedAfterFree === "index.html"));
+      await expect(post(`/sessions/${c}/let-edit`, { fileId: "no-such-file" })).rejects.toThrow(/404/);
+      for (const id of [b, c]) await post(`/sessions/${id}/stop`);
+      expect(await holderOf("index.html")).toBeUndefined();
+      for (const id of [a, b, c]) await post(`/sessions/${id}/close`);
+    });
+
+    it("after a desk restart, claims held by sessions that are done are released", async () => {
+      const d = (await post("/sessions", { task: "Swap the logo. [scenario:edit:logo.svg]", projectId: claimsProject, place: "here" })).id;
+      await until("D to hold logo.svg", () => holds(d, "logo.svg"));
+      const dShort = (await until("D's real session id", () => shortIdOf(d)))!;
+      // The desk goes down right after D finishes, before it could give the file back.
+      // (D's process keeps "working" as far as Claude Code says, so only the start-up check can release it.)
+      await desk!.repo.updateSession(d, { finishedAt: new Date().toISOString(), lifecycle: "completed" }, "test: finished while the desk went down");
+      expect(await holderOf("logo.svg")).toBe(await runOf(d));
+      await desk!.shutdown();
+      desk = await startDeskServer({ watch: true });
+      await until("Native to release logo.svg", async () => (await holderOf("logo.svg")) === undefined, 15_000);
+      expect(await holds(d, "logo.svg")).toBe(false);
+      expect(agents().find((x) => x.id === dShort)?.state).toBe("working");
+      await post(`/sessions/${d}/stop`);
+      await post(`/sessions/${d}/close`);
+    });
   });
 
   it("M6: desk:backup writes a verified snapshot through export_snapshot", async () => {

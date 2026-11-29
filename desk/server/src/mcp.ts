@@ -19,6 +19,9 @@ type Reply = Record<string, unknown>;
 
 /** Tool logic, separate from MCP plumbing so tests can call it directly. */
 export class DeskTools {
+  /** --- claims --- Called once desk_finish is recorded: gives back the files the session holds. */
+  onFinish?: (sessionId: string) => Promise<void>;
+
   constructor(
     private readonly repo: DeskRepo,
     private readonly live: LiveStore,
@@ -209,6 +212,7 @@ export class DeskTools {
       { finishedAt: new Date().toISOString(), summary: a.summary.trim(), tests: a.tests, prUrl: a.pr_url?.trim() || undefined, lifecycle: "completed", deskState: null },
       "the session reported that its work is ready for review",
     );
+    await this.onFinish?.(s.id); // --- claims ---
     this.live.update(s.id, (l) => (l.stateAt = new Date().toISOString()));
     const reply: Reply = { ok: true, next: "Ready for review on the desk. End your turn now." };
     if (notDone.length) reply.warning = `These planned tasks are not marked done: ${notDone.map((i) => i.title).join(", ")}. If they are done, report them with desk_task; if not, say why in the summary.`;

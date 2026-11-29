@@ -228,7 +228,7 @@ export interface WorkingNow {
   doing?: string;
   /** Files its tasks reported so far, most recent first. */
   files: string[];
-  /** Files this session holds a claim on. Filled in by the file-claims work; absent until then. */
+  /** Files this session holds a claim on in Native right now; absent when none. */
   holding?: string[];
 }
 
@@ -236,7 +236,7 @@ function newestFirst<T extends { updatedAt: string }>(xs: T[]): T[] {
   return [...xs].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 
-export function workingNowEntry(s: SessionRow, goal: GoalRow | null, items: ItemRow[]): WorkingNow {
+export function workingNowEntry(s: SessionRow, goal: GoalRow | null, items: ItemRow[], holding: string[] = []): WorkingNow {
   const asked = newestFirst(items.filter((i) => i.origin === "asked"));
   const current = asked.find((i) => i.lifecycle === "in_progress") ?? asked.find((i) => i.lifecycle === "blocked");
   return {
@@ -245,16 +245,21 @@ export function workingNowEntry(s: SessionRow, goal: GoalRow | null, items: Item
     ...(current ? { task: current.title } : {}),
     ...(current?.doing ? { doing: excerpt(current.doing, 160) } : {}),
     files: [...new Set(newestFirst(items).flatMap((i) => i.files))].slice(0, FILES_PER_SESSION),
+    ...(holding.length ? { holding: holding.slice(0, FILES_PER_SESSION) } : {}),
   };
 }
 
 /** Other sessions of the project still at work, most recently active first. */
-export function workingNow(me: SessionRow, sessions: SessionRow[], detail: (s: SessionRow) => { goal: GoalRow | null; items: ItemRow[] }): WorkingNow[] {
+export function workingNow(
+  me: SessionRow,
+  sessions: SessionRow[],
+  detail: (s: SessionRow) => { goal: GoalRow | null; items: ItemRow[]; holding?: string[] },
+): WorkingNow[] {
   return newestFirst(sessions.filter((s) => s.id !== me.id && s.projectId === me.projectId && isWorkingNow(s)))
     .slice(0, WORKING_LIMIT)
     .map((s) => {
       const d = detail(s);
-      return workingNowEntry(s, d.goal, d.items);
+      return workingNowEntry(s, d.goal, d.items, d.holding);
     });
 }
 
@@ -313,6 +318,8 @@ export interface RecallResult {
   matches: RecallMatch[];
   working_now: WorkingNow[];
   files?: Record<string, FileTouch[]>;
+  /** For each path asked about that another session holds a claim on: that session. */
+  being_edited?: Record<string, string>;
   note?: string;
 }
 

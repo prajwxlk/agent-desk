@@ -23,7 +23,8 @@ Only `desk/server/src/native/repo.ts` knows these type and kind names.
 | Message to a working session | `Annotation` / `comment`, lifecycle `open` until delivered | yes | Unfiled | message `part_of` session |
 | Before and after | `Document` / `before-after` | **no** (honest new kind) | its project | pair `part_of` change |
 | Context note | `Document` / `note` | yes | Context folder, its project, or its project plus a link to one session | note `relates_to` session for session scope |
-| Activity line, live session state | not stored | | | |
+| File a session edits (claimed while it edits) | `Document` / `note`, `desk.role = file` | yes | its project | none; the claim is Native's own claim tuple |
+| Activity line, live session state, a refused edit (clash) | not stored | | | |
 
 All desk-owned facets are namespaced `desk.*`. Every desk record carries `desk.role`, so the desk's own records can be told apart from anything else a person keeps in the same database.
 
@@ -96,6 +97,7 @@ Child records were the alternative. They would make each check linkable, but not
 | `desk.place` | `here`, `worktree` or `cloud` |
 | `desk.task` | The task text it was started with |
 | `desk.permission_mode` | `claude --permission-mode` picked in New session; unset means `permissionMode` in `desk.config.json` |
+| `desk.run_key` | The Native run this session claims files under (see "File" below) |
 | `desk.finished_at`, `desk.summary`, `desk.pr_url`, `desk.tests` | Set by `desk_finish` |
 | `desk.cloud_url` | Cloud sessions only |
 
@@ -188,6 +190,45 @@ Child records were the alternative. They would make each check linkable, but not
 {"id":"db92406e-88e0-4a96-889a-5337c94fd1b8","type":"Document","kind":"note","name":"Pricing notes","lifecycle":null,"home_id":"6356c886-306b-4918-b649-e575ea628e88","facets":"desk.role=context | desk.scope=project"}
 ```
 
+### File (claimed while a session edits it)
+
+`Document/note`, home = its project, `desk.role = file`. One record per file of the project's repository, created the first time a session edits it. Sessions hold it with Native's own claim protocol (`start_work`), so a second session's edit is refused by Native. Added 2026-11-29; the row below is from a throwaway desk run with the fake `claude`.
+
+| Field | Holds |
+| --- | --- |
+| `name`, `desk.path` | Path from the top folder of the repository, with forward slashes. The same file in two worktrees of one repository is one record |
+| `body` | One sentence saying what the record is for |
+| claim (engine-owned) | Account, run key and time of the current holder; never a facet |
+
+```json
+{"id":"54a1d742-ea0f-48ac-b60a-786b885938b0","type":"Document","kind":"note","name":"index.html","lifecycle":null,"home_id":"c9395477-c098-4516-949b-bfb8024ed4f7","facets":"desk.path=index.html | desk.role=file"}
+```
+
+**Why `Document/note`.** No governed kind names a repository file: `artifact` is a saved presentation with a runtime adapter, `attachment` holds bytes in the blob store, `sheet` and `slides` are content forms. A note is "an ordinary authored prose or capture document", which is what this record is: a short note standing for one file. It needs no lifecycle, and claims leave lifecycle alone anyway. `WorkItem/task` was the other candidate (claims are usually on work), but a task records a commitment that completes, and a file never does. Claiming a `Document/note` was checked on a scratch database before building on it.
+
+**Who holds it: the session's run.** Each desk session gets its own Native run the first time it edits a file: `coordination_write.set_intent` with `run_key: "new:<agent key of the desk's bootstrap run>"` mints it (returned in `run_context.run_key`, for example `ocelot-granary-36tkbr`) and records the session's intent. The key is kept in `desk.run_key` on the session record. Every claim call for that session carries that run key.
+
+| Step | Native call (executor surface) |
+| --- | --- |
+| Claim before an edit | `coordination_write` `start_work.claim` `{record_id}` under the session's run. Already held by that run: `changed: false`. Held by another run: refused, `already claimed by run <key> (holder_tier=another_run_of_this_agent)` |
+| Release when the session is done | `coordination_write` `start_work.release` `{record_id}` under the holder's run |
+| Let it edit (same-account takeover) | `start_work.release` `{record_id, expected_holder_run_key: <holder's run>}` under the waiting session's run, then `start_work.claim` under the same run. A stale expectation is refused |
+| Who holds it | `coordination_read` `start_work.preview` `{record_id}` (`held_by_run_key`), or for every file at once `records_read` `query_record` with `include_coordination: true` (`work_state.target.run_key`, 50 a page) |
+
+The claim tuple is not in the logical `records` relation, and `agent_activity_claims` returns no rows for the desk's stdio caller. Each claim and release appends one `record.updated` event under the acting run, so the history of a file reads with SQL:
+
+```sql
+SELECT p.value AS path, e.created_at, e.run_key, s.name AS session
+  FROM content_events e
+  JOIN facet_values p ON p.record_id = e.record_id AND p.key = 'desk.path'
+  LEFT JOIN facet_values rk ON rk.key = 'desk.run_key' AND rk.value = e.run_key
+  LEFT JOIN records s ON s.id = rk.record_id
+ WHERE e.type = 'record.updated'
+ ORDER BY e.local_seq
+```
+
+Claims never expire. The desk releases a session's files on `desk_finish`, Stop, Close, a merge, SessionEnd, when Claude Code reports the session stopped or failed, and at start for sessions that are finished, closed, stopped, merged or ended. A refused edit (the clash) is live state and is never stored.
+
 ## Links from the example run
 
 ```text
@@ -232,4 +273,4 @@ Why `search` and not SQL: the FTS tables (`records_fts`, `records_name_idx`) are
 
 Not searchable: `summary` (a found or suggested item's goal) and every facet: `desk.note`, `desk.doing`, `desk.approach`, `desk.files`, `desk.found`, `desk.did`. A task is found by its title, not by what it said it was doing, though the excerpt shows `doing`, `approach` and `note`. Open questions are comments in Unfiled, outside the project's subtree; once answered they are found as decisions.
 
-**Files and working now come from the graph, not from search.** For each path given, the tasks whose `desk.files` list it (a relative path matches an absolute or longer one that ends with it), newest first. `working_now` (also returned by `desk_begin`) lists the other sessions of the same project that are not finished, closed, merged, stopped or ended: title, goal, current task and its `doing` line, and files reported so far. Each entry leaves room for `holding`, the files a session has claimed, which the file-claims work fills in.
+**Files and working now come from the graph, not from search.** For each path given, the tasks whose `desk.files` list it (a relative path matches an absolute or longer one that ends with it), newest first. `working_now` (also returned by `desk_begin`) lists the other sessions of the same project that are not finished, closed, merged, stopped or ended: title, goal, current task and its `doing` line, and files reported so far. Each entry also has `holding`, the files that session holds a claim on right now, read from Native's work state (`records_read.query_record` with `include_coordination`, the same read as the claims section), and the reply has `being_edited` for any asked-about file another session holds. A session whose edit was refused can see who is editing the file and on which task in one lookup.

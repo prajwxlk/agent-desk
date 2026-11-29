@@ -6,6 +6,7 @@ import { EventEmitter } from "node:events";
 import type {
   ActivityDTO, BlockedDTO, Column, ItemDTO, ItemStatus, NoteDTO, PermissionDTO, ProjectDTO,
   QuestionDTO, SessionCardDTO, SessionPageDTO, SessionState, ShotPairDTO, StrandedDTO,
+  ClashDTO, HeldFileDTO,
 } from "./types.ts";
 import type { DeskRepo, ItemRow, NoteRow, QuestionRow, SessionRow, ShotRow } from "./native/repo.ts";
 import { normalizeMode, type PermissionMode } from "./config.ts";
@@ -48,6 +49,8 @@ export interface LiveSession {
   resumedAt?: number;
   /** The desk is passing on an answer or message with `claude --resume`. */
   delivering?: boolean;
+  /** --- claims --- Files this session tried to edit while another session held them. */
+  clashes?: ClashDTO[];
 }
 
 export class LiveStore extends EventEmitter {
@@ -70,6 +73,11 @@ export class LiveStore extends EventEmitter {
     const s = this.get(deskId);
     fn(s);
     this.emit("change", deskId);
+  }
+
+  /** --- claims --- Every session with live state. */
+  ids(): string[] {
+    return [...this.sessions.keys()];
   }
 
   addActivity(deskId: string, a: ActivityDTO) {
@@ -216,6 +224,9 @@ export function columnFor(state: SessionState): Column {
 // ---------------------------------------------------------------- view builder
 
 export class DeskView {
+  /** --- claims --- Files a session holds in Native (set by main.ts from FileClaims). */
+  heldFiles?: (sessionId: string) => HeldFileDTO[];
+
   constructor(
     private readonly repo: DeskRepo,
     private readonly live: LiveStore,
@@ -355,6 +366,7 @@ export class DeskView {
       prUrl: s.prUrl,
       claudeId: s.claudeSessionId,
       cloudUrl: s.cloudUrl,
+      clash: live?.clashes?.[0], // --- claims ---
       ...(s.place === "cloud"
         ? {}
         : { permissionMode: normalizeMode(s.permissionMode || this.defaultMode), liveMode: live?.mode, modeSwitching: !!live?.switchTo }),
@@ -477,6 +489,7 @@ export class DeskView {
       needsYou,
       cwd: s.cwd,
       attachCommand: s.shortId ? `claude attach ${s.shortId}` : s.claudeSessionId ? `claude --resume ${s.claudeSessionId}` : undefined,
+      files: { held: this.heldFiles?.(s.id) ?? [], clashes: [...(live?.clashes ?? [])] }, // --- claims ---
     };
   }
 }

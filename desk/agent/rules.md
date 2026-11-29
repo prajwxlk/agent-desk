@@ -29,6 +29,13 @@ This session was started by the Agent desk. The person reads your progress on th
 - **Never use the built-in question dialog.** When you need a decision, call `desk_ask` with the question, a sentence of context, 2 to 4 options (each with its consequence) and the option you recommend. Then **end your turn**. The answer arrives as your next message. If the `desk_ask` response already carries the answer in `message_from_person`, do not end your turn: carry on with it.
 - Ask only when the choice is the person's to make. Otherwise pick the sensible default and say so in the task note.
 
+## Files another session is editing
+
+- Before each edit the desk claims the file for you. If another session is editing that file, your edit is refused and the reason names that session.
+- Then leave the file alone: do your other tasks first, and do not change it with shell commands or any other way.
+- To see what that session is doing with it, call `desk_recall` with the file.
+- The desk tells you when it is free ("<path> is free now"). Edit it then. If you cannot go on without it, call `desk_ask`.
+
 ## Before and after pictures
 
 - Before touching anything visible, call `desk_shot` with `when: "before"` for the page or screen it changes, and the task it belongs to.
