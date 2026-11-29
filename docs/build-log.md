@@ -170,3 +170,42 @@ After M6 a separate reviewer read the server cold and reported ten issues; all w
 Two more races turned up while fixing these, both from answering at the exact moment a session ends its turn. The Stop hook now reads questions before messages (the opposite order to the answer's writes). And when the answer arrives while `desk_ask` is still being written, the answer comes back in that response, and the response now says "carry on" instead of "end your turn". `rules.md` says the same.
 
 `npm test`: 22 tests, four clean runs in a row. The real Claude Code smoke test still passes ($0.006).
+
+## 2026-11-29 Recall: sessions ask Native about earlier and parallel work
+
+**Why.** `desk_begin` hands a session one fixed dump (context notes and every decision in the project), and after that it cannot ask anything. Now it can, whenever it needs to, and the matching is done by Native's full-text search rather than by the desk.
+
+**Built.** A `desk_recall` tool (plain-words `query`, optional `files`, `scope` project or all). It returns up to 8 `matches` (decisions, context notes, changes, parked, found and suggested items, session goals; each with kind, title, session, a 240-character excerpt, when and status), `working_now` (other sessions of the project still at work: title, goal, current task, its `doing` line, files so far; room for `holding`, which the file-claims work will fill in), and, for each file named, which sessions and tasks touched it and when. `desk_begin` returns `working_now` too. `rules.md` has a "Looking things up" section; the activity line says "Looked up earlier work". Native calls are in the `--- recall ---` block of `repo.ts`; shaping is in `src/recall.ts`. How it uses Native: `docs/native-mapping.md`, "Recall".
+
+**Found while probing the engine.** `records_read.search` ANDs every word, so a question in plain words matches nothing until the small words are dropped; the desk searches all the words, then each word on its own when that finds too little. Native indexes names and bodies only: a task's note, `doing`, `approach` and files (facets) and an item's goal (`summary`) are not searchable. The FTS tables are not reachable through `query_sql`. A search takes 2 to 3 ms.
+
+**Checks (in `npm test`).** Unit tests for the shaping (search words, excerpts, ranking, each kind of match, working now, file history, the activity label). End to end: an earlier session's question is answered on the desk; a later session (`[scenario:recall:README tone]` in the fake `claude`) gets that decision back first from `desk_recall`, with the answer and its context; a session still working in the same project shows in `working_now` from both `desk_recall` and `desk_begin`, the closed session does not; README.md's history names the earlier task. The reply stays under 3 KB. `npm test`: 39 tests pass.
+
+## 2026-11-29 File claims through Native
+
+**Why.** Two sessions editing one file at once is the worst part of running many of them. Native has a claim protocol (`start_work`) that a plain database does not: one conditional write, a second claimant refused rather than queued, and a same-account takeover. The desk now uses it for files.
+
+**Built.**
+
+- Each file a session edits gets one record in its project folder (`Document/note`, `desk.role = file`, `desk.path` = path from the top of the repository), so the same file in two worktrees is one claim. Files outside the project's repository are never claimed. See `docs/native-mapping.md`, "File".
+- Each session gets its own Native run, minted the first time it edits (`coordination_write.set_intent` under `run_key: "new:<desk agent key>"`, intent "Agent desk session … claims each file before it edits it"), kept as `desk.run_key` on the session record. `engine.ts` can now send a run key per call.
+- PreToolUse for Edit, Write, MultiEdit and NotebookEdit claims the file under the session's run (`coordination_write.start_work.claim`). If another run holds it, Native refuses; the hook denies the edit with a plain reason (who is editing it, on which task, do other tasks first, no shell workarounds, you will be told, `desk_ask` if stuck). A slow or failing engine fails open after 2.5 s.
+- Release (`start_work.release` under the holder's run) on `desk_finish`, the desk's Stop and Close, a merge, the SessionEnd hook, the watcher seeing the session stopped or failed, and at desk start for sessions that are finished, closed, stopped, merged or ended. Then every session that was refused the file is sent "<path> is free now. You can edit it." through the usual message delivery.
+- Clash state is live only (`LiveStore`). Home shows one quiet line on the waiting card; the session page lists the files it holds and, for a clash, **Let it edit**: release with `expected_holder_run_key` = the holder's run, then claim under the waiting session's run.
+- Fake `claude` scenario `edit:<path>`; e2e tests for refusal, release and "free now", Let it edit, and release at restart; unit tests for path keys.
+
+**Verified on a scratch database first.** Two runs of one account: the second claim is refused (`already claimed by run <key> (holder_tier=another_run_of_this_agent)`); the holder claiming again returns `changed: false`; a non-holder release without `expected_holder_run_key` is refused; with it, the takeover works; a stale expectation is refused ("claim holder changed"). The stdio caller is not trusted-local, so these rules hold for the desk.
+
+**Engine facts learned.**
+
+- Claims are not visible in the logical `records` relation, and `agent_activity_claims` / `agent_activity` return no rows for the stdio caller (it is not admitted as an activity reader). Who holds what is read with `records_read.query_record` and `include_coordination: true` (each record's `work_state.target.run_key`, 50 a page) or `coordination_read.start_work.preview`.
+- Every claim and release appends one `record.updated` event under the acting run, so the history is plain SQL over `content_events` (query in the mapping doc).
+- `set_intent` with `new:<agent_key>` mints a fresh run of that agent and returns it in `run_context.run_key`; `run_intents` lists the sessions' intents.
+
+**Checks.** `npm test`: 41 tests pass (17 unit, 24 end to end). `npm run typecheck` passes. The two-session clash and Let it edit were also checked in the browser against a throwaway desk with the fake `claude`.
+
+**Not verified.** With real Claude Code: that a PreToolUse `deny` reaches a `--bg` session the same way, and how a real model behaves after a refusal and after "free now".
+
+## 2026-11-29 Recall and claims together
+
+Recall's `working_now` now fills `holding` from Native's claims, and `desk_recall` returns `being_edited` for asked-about files another session holds. The fake `edit:` scenario calls `desk_recall` after a refused edit, as `rules.md` says, and also hears "free now" when it rides back on a desk tool response instead of a hook. End to end: the refused session's lookup names the holding session and lists the file under its `holding`. `npm test` and `npm run typecheck` pass.

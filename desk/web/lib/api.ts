@@ -88,6 +88,8 @@ export const api = {
     call(`/permissions/${id}`, { method: "POST", body: JSON.stringify(b) }),
   answerStranded: (id: string, b: { decision: "allow" | "deny"; message?: string }) => call(`/sessions/${id}/stranded`, { method: "POST", body: JSON.stringify(b) }),
   setMode: (id: string, permissionMode: PermissionMode) => call<{ permissionMode: PermissionMode }>(`/sessions/${id}/mode`, { method: "POST", body: JSON.stringify({ permissionMode }) }),
+  // --- claims ---
+  letEdit: (id: string, fileId: string) => call<{ ok: true; path: string }>(`/sessions/${id}/let-edit`, { method: "POST", body: JSON.stringify({ fileId }) }),
 
   // The Console: what a terminal does.
   console: (id: string) => call<ConsoleEntry[]>(`/sessions/${id}/console`),

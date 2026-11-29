@@ -7,8 +7,27 @@
  * The desk server is the only writer to the database, so the whole desk graph
  * is read once into memory and reloaded after the desk's own writes.
  */
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { EngineClient } from "../engine.ts";
+import {
+  MATCH_LIMIT,
+  NOTHING_MATCHED,
+  decisionMatch,
+  fileHistory,
+  goalMatch,
+  itemMatch,
+  itemStatus,
+  noteMatch,
+  rankHits,
+  relativePath,
+  samePath,
+  searchTerms,
+  workingNow,
+  type RecallMatch,
+  type RecallResult,
+  type SearchHit,
+  type WorkingNow,
+} from "../recall.ts";
 
 // ---------------------------------------------------------------- rows
 
@@ -58,6 +77,8 @@ export interface SessionRow {
   sampleAgo?: string;
   sampleActivity?: string[];
   sampleLine?: string;
+  /** --- claims --- The Native run this session's file claims are made under. */
+  runKey?: string;
 }
 
 export interface CheckRow {
@@ -322,6 +343,8 @@ export interface SessionPatch {
   permissionMode?: string;
   model?: string | null;
   sampleState?: string | null;
+  /** --- claims --- */
+  runKey?: string;
 }
 
 export interface CreateItemInput {
@@ -585,6 +608,7 @@ export class DeskRepo {
       sampleAgo: r.f.sample_ago || undefined,
       sampleActivity: json<string[]>(r.f.sample_activity, []),
       sampleLine: r.f.sample_line || undefined,
+      runKey: r.f.run_key || undefined, // --- claims ---
     };
   }
 
@@ -667,6 +691,7 @@ export class DeskRepo {
       permission_mode: patch.permissionMode,
       model: patch.model,
       sample_state: patch.sampleState,
+      run_key: patch.runKey, // --- claims ---
     });
     if (Object.keys(f).length) args.facets = f;
     if (!Object.keys(args).length) return;
@@ -933,21 +958,25 @@ export class DeskRepo {
     return d;
   }
 
+  private toDecision(r: Rec, g: Graph): DecisionRow {
+    return {
+      id: r.id,
+      projectId: r.homeId ?? "",
+      title: r.name,
+      question: r.f.question,
+      answer: r.f.answer ?? "",
+      sessionId: g.targets(r.id, "relates_to", "session")[0]?.id,
+      questionId: g.targets(r.id, "relates_to", "question")[0]?.id,
+      createdAt: r.createdAt,
+    };
+  }
+
   async listDecisions(projectId?: string): Promise<DecisionRow[]> {
     const g = await this.load();
     return g
       .byRole("answer")
       .filter((r) => !projectId || r.homeId === projectId)
-      .map((r) => ({
-        id: r.id,
-        projectId: r.homeId ?? "",
-        title: r.name,
-        question: r.f.question,
-        answer: r.f.answer ?? "",
-        sessionId: g.targets(r.id, "relates_to", "session")[0]?.id,
-        questionId: g.targets(r.id, "relates_to", "question")[0]?.id,
-        createdAt: r.createdAt,
-      }))
+      .map((r) => this.toDecision(r, g))
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   }
 
@@ -1168,6 +1197,156 @@ export class DeskRepo {
     this.onChange?.({ role: "context", id });
   }
 
+  // --- recall ---
+  //
+  // desk_recall: a working session asks about earlier and parallel work.
+  // The words are matched by Native's own full-text search
+  // (records_read.search: FTS5 over record names and bodies, stemmed, ranked,
+  // scoped to a folder's subtree). Native's index holds names and bodies only,
+  // not summaries or facets, so a task is found by its title and description,
+  // not by its note, approach or files; files are looked up in the desk graph.
+  // The graph then keeps the desk records in scope, and src/recall.ts shapes them.
+
+  /** One call to Native's search. Near misses (name prefixes, mid-word name matches) only when asked. */
+  private async searchNative(query: string, scope: string | undefined, limit: number, nearMisses: boolean): Promise<SearchHit[]> {
+    const r = await this.engine.exec<any>("records_read", "search", { query, limit, ...(scope ? { scope } : {}) });
+    const hits: SearchHit[] = (r.hits ?? []).map((h: any) => ({ id: String(h.id), score: Number(h.score ?? 0), snippet: h.snippet || undefined }));
+    if (nearMisses)
+      for (const h of [...(r.near_misses?.name_prefix ?? []), ...(r.near_misses?.name_infix ?? [])])
+        hits.push({ id: String(h.id), score: Number(h.score ?? 0), weak: true });
+    return hits;
+  }
+
+  /** Other sessions of the same project still at work, with the files each holds a claim on. */
+  async workingNow(sessionId: string): Promise<WorkingNow[]> {
+    const me = await this.getSession(sessionId);
+    if (!me) return [];
+    const g = await this.load();
+    const sessions = g.byRole("session").map((r) => this.toSession(r));
+    const held = await this.heldBySession(me.projectId, sessions);
+    return workingNow(me, sessions, (s) => {
+      const goal = g.sources(s.id, "relates_to", "goal")[0];
+      return {
+        goal: goal ? this.toGoal(goal, s.id) : null,
+        items: g.sources(s.id, "part_of", "item").map((r) => this.toItem(r, g)),
+        holding: held.get(s.id),
+      };
+    });
+  }
+
+  /**
+   * Files of a project that sessions hold a claim on, read from Native's work
+   * state, by session. Empty when the engine cannot say: recall still answers.
+   */
+  private async heldBySession(projectId: string, sessions: SessionRow[]): Promise<Map<string, string[]>> {
+    const byRun = new Map(sessions.filter((s) => s.runKey).map((s) => [s.runKey!, s.id]));
+    const out = new Map<string, string[]>();
+    try {
+      for (const { file, runKey } of await this.fileHolders()) {
+        const sid = byRun.get(runKey);
+        if (!sid || file.projectId !== projectId) continue;
+        out.set(sid, [...(out.get(sid) ?? []), file.path]);
+      }
+    } catch {
+      // Holdings are extra; a failed read must not fail the lookup.
+    }
+    return out;
+  }
+
+  async recall(sessionId: string, a: { query: string; files?: string[]; scope?: "project" | "all" }): Promise<RecallResult> {
+    const me = await this.getSession(sessionId);
+    if (!me) throw new Error(`no session ${sessionId}`);
+    const g = await this.load();
+    const everywhere = a.scope === "all";
+    const projects = new Map(g.byRole("project").map((r) => [r.id, this.toProject(r)]));
+    const sessions = new Map(g.byRole("session").map((r) => [r.id, this.toSession(r)]));
+
+    const sessionOf = (r: Rec): string | undefined => {
+      if (r.role === "session") return r.id;
+      if (r.role === "item") return g.targets(r.id, "part_of", "session")[0]?.id;
+      return g.targets(r.id, "relates_to", "session")[0]?.id; // goal, answer, session note
+    };
+    // Notes for every project live in the Context folder and belong to no project.
+    const projectOf = (r: Rec): string | undefined => (r.role === "context" && (r.f.scope ?? "all") === "all" ? undefined : (r.homeId ?? undefined));
+    const inScope = (r: Rec): boolean => {
+      if (!["answer", "context", "item", "goal", "session"].includes(r.role)) return false;
+      // Its own plan is not earlier work; its own decisions and notes still count.
+      if (sessionOf(r) === me.id && !["answer", "context"].includes(r.role)) return false;
+      const pid = projectOf(r);
+      if (!pid || pid === me.projectId) return true;
+      return everywhere && projects.get(pid)?.source !== "sample";
+    };
+
+    // One search with every word; if that finds too little, one per word.
+    // Project scope searches the project's folder and the Context folder.
+    const roots = everywhere ? [g.byRole("desk-root")[0]?.id] : [me.projectId, ...g.byRole("context-root").map((r) => r.id)];
+    const terms = searchTerms(a.query);
+    const passes: Array<{ terms: string[]; hits: SearchHit[] }> = [];
+    const pass = async (words: string[], limit: number) => {
+      for (const root of roots) passes.push({ terms: words, hits: await this.searchNative(words.join(" "), root, limit, words.length === 1) });
+    };
+    const found = () => rankHits(passes).filter((h) => g.recs.has(h.id) && inScope(g.recs.get(h.id)!)).length;
+    if (terms.length) await pass(terms, 30);
+    if (terms.length > 1 && found() < MATCH_LIMIT) for (const t of terms) await pass([t], 20);
+
+    const matches: RecallMatch[] = [];
+    const seen = new Set<string>();
+    for (const h of rankHits(passes)) {
+      if (matches.length >= MATCH_LIMIT) break;
+      const r = g.recs.get(h.id);
+      if (!r || !inScope(r)) continue;
+      const sid = sessionOf(r);
+      const s = sid ? sessions.get(sid) : undefined;
+      // A session and its goal are one match.
+      const key = r.role === "session" || r.role === "goal" ? `session:${sid}` : r.id;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const pid = projectOf(r);
+      const ctx = { session: s?.title, project: everywhere && pid && pid !== me.projectId ? projects.get(pid)?.name : undefined };
+      if (r.role === "answer") {
+        const d = this.toDecision(r, g);
+        const q = d.questionId ? g.recs.get(d.questionId) : undefined;
+        matches.push(decisionMatch(d, { ...ctx, context: q ? this.toQuestion(q, g).context : undefined }));
+      } else if (r.role === "context") matches.push(noteMatch(this.toNote(r, g), { ...ctx, snippet: h.snippet }));
+      else if (r.role === "item") matches.push(itemMatch(this.toItem(r, g), ctx));
+      else if (s) {
+        const goal = g.sources(s.id, "relates_to", "goal")[0];
+        matches.push(goalMatch(s, goal ? this.toGoal(goal, s.id) : null, ctx));
+      }
+    }
+
+    const out: RecallResult = { matches, working_now: await this.workingNow(me.id) };
+    if (a.files?.length) {
+      const touches = g
+        .byRole("item")
+        .filter(inScope)
+        .map((r) => this.toItem(r, g))
+        .filter((i) => i.files.length)
+        .map((i) => ({
+          files: i.files,
+          session: sessions.get(i.sessionId)?.title ?? "",
+          task: i.title,
+          updatedAt: i.updatedAt,
+          status: itemStatus(i),
+          project: i.projectId !== me.projectId ? projects.get(i.projectId)?.name : undefined,
+        }));
+      const folders = [me.cwd, projects.get(me.projectId)?.path];
+      out.files = fileHistory(
+        a.files.filter((f) => f.trim()).map((f) => ({ key: f.trim(), path: relativePath(f, folders) })),
+        touches,
+      );
+      const editing = new Map<string, string>();
+      for (const w of out.working_now) for (const h of w.holding ?? []) editing.set(h, w.session);
+      for (const f of a.files.filter((x) => x.trim())) {
+        const path = relativePath(f, folders);
+        const who = [...editing].find(([h]) => samePath(h, path))?.[1];
+        if (who) (out.being_edited ??= {})[f.trim()] = who;
+      }
+    }
+    if (!matches.length) out.note = NOTHING_MATCHED;
+    return out;
+  }
+
   /** Remove every desk record (used by the seed's --reset). Archives; nothing is deleted. */
   async archiveSamples(): Promise<number> {
     const g = await this.load();
@@ -1199,4 +1378,152 @@ export class DeskRepo {
     for (const id of order) await this.archive(id, "reset the desk's sample data");
     return order.length;
   }
+
+  // ------------------------------------------------------------ --- claims ---
+  //
+  // One record per file of a project's repository (`Document/note`, desk.role
+  // = file, homed in the project folder). Sessions claim it with Native's own
+  // claim protocol (`start_work`), each under its own run, so Native refuses a
+  // second session's claim. See docs/native-mapping.md, "File".
+
+  private toFile(r: Rec): FileRow {
+    return { id: r.id, projectId: r.homeId ?? "", path: r.f.path ?? r.name, createdAt: r.createdAt };
+  }
+
+  async listFiles(projectId?: string): Promise<FileRow[]> {
+    const g = await this.load();
+    return g
+      .byRole("file")
+      .map((r) => this.toFile(r))
+      .filter((f) => !projectId || f.projectId === projectId);
+  }
+
+  async getFile(id: string): Promise<FileRow | null> {
+    const g = await this.load();
+    const r = g.recs.get(id);
+    return r?.role === "file" ? this.toFile(r) : null;
+  }
+
+  /**
+   * The project's record for a file, created the first time a session edits it.
+   * Callers serialise calls per (project, path); the idempotency key covers a
+   * second desk process replaying the same create.
+   */
+  async ensureFile(projectId: string, path: string): Promise<FileRow> {
+    const existing = (await this.listFiles(projectId)).find((f) => f.path === path);
+    if (existing) return existing;
+    const project = await this.getProject(projectId);
+    if (!project) throw new Error(`no project ${projectId}`);
+    const id = randomUUID();
+    const key = createHash("sha256").update(`${projectId}\n${path}`).digest("hex").slice(0, 32);
+    const made = await this.create(
+      {
+        id,
+        type: "Document",
+        kind: "note",
+        name: path,
+        home_id: projectId,
+        persistence: "enduring",
+        body: `\`${path}\` in the ${project.name} repository, relative to its top folder. Agent desk sessions claim this record in Native while they edit the file, so a second session's edit is refused until it is released.\n`,
+        facets: facets({ role: "file", path }),
+        idempotency_key: `desk-file-${key}`,
+      },
+      `record the file ${path} so sessions can claim it while they edit it`,
+    );
+    return (await this.getFile(made))!;
+  }
+
+  /** The agent identity of this desk process's run: the first two words of the bootstrap key. */
+  private agentKey(): string | undefined {
+    const parts = this.engine.runKey?.split("-");
+    return parts && parts.length === 3 ? `${parts[0]}-${parts[1]}` : undefined;
+  }
+
+  /**
+   * Mint a Native run for a session (`set_intent` under `new:<agent_key>`) and
+   * keep its key on the session record, so its claims survive a desk restart.
+   */
+  async mintSessionRun(sessionId: string, intent: string): Promise<string> {
+    const agent = this.agentKey();
+    const r = await this.engine.exec<any>("coordination_write", "set_intent", { intent: intent.slice(0, 2000) }, { runKey: agent ? `new:${agent}` : "new" });
+    const runKey = r?.run_context?.run_key;
+    if (typeof runKey !== "string" || !runKey) throw new Error("Native did not mint a run for the session");
+    await this.updateSession(sessionId, { runKey }, "keep the Native run this session claims files under");
+    return runKey;
+  }
+
+  /** Claim a file for a run. Refused when another run holds it; claiming again what the run holds is a no-op. */
+  async claimFile(fileId: string, runKey: string): Promise<ClaimResult> {
+    try {
+      const r = await this.engine.exec<any>("coordination_write", "start_work.claim", { record_id: fileId }, { runKey });
+      return { held: true, changed: r?.changed !== false };
+    } catch (e: any) {
+      const msg = String(e?.message ?? e);
+      if (!/already claimed/.test(msg)) throw e;
+      return { held: false, holderRunKey: RUN_IN_MESSAGE.exec(msg)?.[1] };
+    }
+  }
+
+  /**
+   * Release a file. With `expectedHolder`, another run of the desk's account
+   * takes the claim back from that holder (same-account takeover); without it,
+   * only the holding run itself can release.
+   */
+  async releaseFile(fileId: string, runKey: string, expectedHolder?: string): Promise<ReleaseResult> {
+    try {
+      const args: Record<string, unknown> = { record_id: fileId };
+      if (expectedHolder) args.expected_holder_run_key = expectedHolder;
+      await this.engine.exec("coordination_write", "start_work.release", args, { runKey });
+      return { released: true };
+    } catch (e: any) {
+      const msg = String(e?.message ?? e);
+      if (/is not claimed/.test(msg)) return { released: false, free: true };
+      if (/claimed by|holder changed|expected_holder_run_key/.test(msg)) return { released: false, free: false, holderRunKey: RUN_IN_MESSAGE.exec(msg)?.[1] };
+      throw e;
+    }
+  }
+
+  /** Who holds a file now, read from Native without writing. */
+  async fileHolder(fileId: string): Promise<{ claimed: boolean; runKey?: string }> {
+    const r = await this.engine.exec<any>("coordination_read", "start_work.preview", { record_id: fileId });
+    return { claimed: !!r?.claimed, runKey: r?.held_by_run_key ?? r?.work_state?.target?.run_key ?? undefined };
+  }
+
+  /** Every claimed file record with its holding run, from Native's work state (50 records a call). */
+  async fileHolders(): Promise<Array<{ file: FileRow; runKey: string }>> {
+    const g = await this.load();
+    const out: Array<{ file: FileRow; runKey: string }> = [];
+    for (let offset = 0; ; offset += 50) {
+      const r = await this.engine.exec<any>("records_read", "query_record", {
+        steps: [{ step: "filter", types: ["Document"], kinds: ["note"], facets: [{ key: F + "role", eq: "file" }] }],
+        include_coordination: true,
+        limit: 50,
+        offset,
+      });
+      const recs: any[] = r?.records ?? [];
+      for (const rec of recs) {
+        const runKey = rec?.work_state?.state === "claimed" ? rec.work_state.target?.run_key : undefined;
+        const f = g.recs.get(rec?.id);
+        if (runKey && f?.role === "file") out.push({ file: this.toFile(f), runKey });
+      }
+      if (!r?.has_more || !recs.length) break;
+    }
+    return out;
+  }
 }
+
+// ---------------------------------------------------------------- --- claims --- rows
+
+export interface FileRow {
+  id: string;
+  projectId: string;
+  /** Relative to the top folder of the project's repository, with forward slashes. */
+  path: string;
+  createdAt: string;
+}
+
+export type ClaimResult = { held: true; changed: boolean } | { held: false; holderRunKey?: string };
+export type ReleaseResult = { released: true } | { released: false; free: boolean; holderRunKey?: string };
+
+/** A run key in an engine message: handle-disambiguator-run_id. */
+const RUN_IN_MESSAGE = /claimed by run ([a-z]+-[a-z]+-[0-9a-z]{6})\b/;

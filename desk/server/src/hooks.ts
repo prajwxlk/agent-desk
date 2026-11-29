@@ -9,6 +9,7 @@ import express, { type Request, type Response } from "express";
 import { relative, isAbsolute } from "node:path";
 import { modeRank, normalizeMode, verifyToken, type PermissionMode } from "./config.ts";
 import type { DeskActions } from "./actions.ts";
+import type { FileClaims } from "./claims.ts";
 import type { DeskRepo, SessionRow } from "./native/repo.ts";
 import type { PermissionBroker } from "./permissions.ts";
 import type { LiveStore } from "./state.ts";
@@ -103,8 +104,9 @@ export function describeTool(tool: string, input: any, cwd?: string): ActivityDT
       desk_shot: `Captured the ${input?.when ?? ""} picture`,
       desk_ask: "Asked you a question",
       desk_finish: "Reported that it is done",
+      desk_recall: "Looked up earlier work",
     };
-    return { at, line: `${t} ${short(input?.task ?? input?.title ?? input?.url ?? "", 80)}`.trim(), text: label[t] ?? t };
+    return { at, line: `${t} ${short(input?.task ?? input?.title ?? input?.url ?? input?.query ?? "", 80)}`.trim(), text: label[t] ?? t };
   }
   return { at, line: `${tool} ${short(JSON.stringify(input ?? {}), 80)}`, text: `Used ${tool}` };
 }
@@ -126,6 +128,8 @@ export function hooksRouter(deps: {
   onChange: (sessionId: string) => void;
   /** Extra stop-gate check from M4: a visible task done with no after picture. */
   missingAfterShot?: (s: SessionRow) => Promise<string | null>;
+  /** --- claims --- File claims in Native. */
+  claims?: FileClaims;
   log?: (s: string) => void;
 }) {
   const { repo, live, actions, permissions } = deps;
@@ -298,6 +302,15 @@ export function hooksRouter(deps: {
       }
 
       case "PreToolUse": {
+        // --- claims --- Claim the file in Native before an edit; Native refuses
+        // it while another session holds the file, and so does the edit.
+        if (deps.claims && EDIT_TOOLS.has(b.tool_name ?? "")) {
+          const file = b.tool_input?.file_path ?? b.tool_input?.notebook_path;
+          if (typeof file === "string" && file) {
+            const v = await deps.claims.checkEdit(s, file, b.cwd);
+            if (!v.allow) return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: v.reason } };
+          }
+        }
         // A mode switch reaches a running session only through a PermissionRequest
         // answer (`setMode`), so ask for one: on a safe tool it is allowed with no
         // prompt. Switching to a stricter mode, every step waits for it.
@@ -348,6 +361,7 @@ export function hooksRouter(deps: {
           l.cli = { ...(l.cli ?? {}), state: l.cli?.state === "working" ? "stopped" : l.cli?.state, status: undefined, seenAt: Date.now() };
         });
         deps.onChange(s.id);
+        void deps.claims?.releaseAll(s.id, "the session ended"); // --- claims ---
         return;
       }
     }

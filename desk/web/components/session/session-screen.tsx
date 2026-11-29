@@ -208,6 +208,7 @@ export function SessionScreen({ id }: { id: string }) {
               </>
             )}
           </section>
+          <FilesSection page={page} />
           <BeforeAfterCard shots={page.shots} captured={captured} onOpen={(pid) => setBa(pid)} />
         </div>
       </div>
@@ -411,6 +412,54 @@ function StartableRow({ item, onSeeChange }: { item: ItemDTO; onSeeChange: () =>
         </div>
       </HoverPanel>
     </li>
+  );
+}
+
+// ---------------------------------------------------------------- --- claims --- files
+
+/** The files this session holds in Native, and the ones it waits for, with Let it edit. */
+function FilesSection({ page }: { page: SessionPageDTO }) {
+  const files = page.files;
+  const letEdit = useDeskMutation((fileId: string) => api.letEdit(page.card.id, fileId), {
+    onSuccess: (out) => toast(`Handed over ${out.path}. The session is told it can edit it.`),
+    onError: (e) => toast.error(e.message),
+  });
+  if (!files || (!files.held.length && !files.clashes.length)) return null;
+  return (
+    <section aria-labelledby="h-files">
+      <div className="flex items-baseline justify-between gap-3 px-1.5 pb-2">
+        <h2 id="h-files" className="m-0 text-[13px] font-medium text-desk-quiet">
+          Files
+        </h2>
+        <span className="text-[13px] text-desk-quiet">Claimed in Native while it edits them</span>
+      </div>
+      <ul className="m-0 list-none p-0">
+        {files.clashes.map((c) => (
+          <li key={c.fileId} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-desk-line px-1.5 py-1.5 text-sm">
+            <span className="min-w-0 flex-[1_1_14rem] leading-5 [overflow-wrap:anywhere]">
+              Waiting for <span className="font-mono text-[13px]">{c.path}</span> ·{" "}
+              {c.holderId ? (
+                <Link href={`/s/${c.holderId}`} className="underline-offset-[3px] hover:underline">
+                  {c.holderTitle}
+                </Link>
+              ) : (
+                c.holderTitle
+              )}{" "}
+              is editing it
+            </span>
+            <OutlineButton className="h-8 px-3 text-[13px]" disabled={letEdit.isPending} onClick={() => letEdit.mutate(c.fileId)}>
+              Let it edit
+            </OutlineButton>
+          </li>
+        ))}
+        {files.held.map((f) => (
+          <li key={f.fileId} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 border-t border-desk-line px-1.5 py-1.5 text-sm">
+            <span className="min-w-0 flex-[1_1_14rem] font-mono text-[13px] leading-5 [overflow-wrap:anywhere]">{f.path}</span>
+            <span className="flex-none text-[13px] text-desk-quiet">Editing</span>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

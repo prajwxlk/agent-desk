@@ -4,6 +4,7 @@
  */
 import express from "express";
 import { DeskActions } from "./actions.ts";
+import { FileClaims } from "./claims.ts";
 import { backup } from "./backup.ts";
 import { apiRouter } from "./api.ts";
 import { RealClaude, type ClaudeCli } from "./claude.ts";
@@ -88,6 +89,14 @@ export async function startDeskServer(opts: DeskServerOptions = {}) {
     live.on("activity", (id: string, activity) => hub.send({ type: "activity", sessionId: id, activity }));
 
     const tools = new DeskTools(repo, live, shots, (id) => notify(id));
+
+    // --- claims --- File claims in Native: claimed before each edit, given back when a session is done.
+    const claims = new FileClaims(repo, live, log);
+    claims.deliver = (id) => void actions.deliverPending(id);
+    claims.onChange = (id) => notify(id);
+    actions.onSessionDone = (id, why) => claims.releaseAll(id, why);
+    tools.onFinish = (id) => claims.releaseAll(id, "the session reported that it is done");
+    view.heldFiles = (id) => claims.heldBy(id);
     const missingAfterShot = async (s: SessionRow): Promise<string | null> => {
       const [items, pairs] = await Promise.all([repo.listItems(s.id), repo.listShots(s.id)]);
       const missing = items.filter(
@@ -114,10 +123,11 @@ export async function startDeskServer(opts: DeskServerOptions = {}) {
         hosted,
         claude,
         alerts,
+        letEdit: (id, fileId) => claims.letEdit(id, fileId), // --- claims ---
         version: () => ({ engineCommit: pin.commit.slice(0, 12), surface: pin.surface, watcher: watcher?.lastError ? `failing: ${watcher.lastError}` : "ok" }),
       }),
     );
-    app.use("/hooks", hooksRouter({ repo, live, actions, permissions, onChange: notify, missingAfterShot: shots ? missingAfterShot : undefined, log }));
+    app.use("/hooks", hooksRouter({ repo, live, actions, permissions, onChange: notify, missingAfterShot: shots ? missingAfterShot : undefined, claims, log }));
     app.use("/mcp", mcpRouter(tools, log));
 
     const port = opts.port ?? SERVER_PORT;
@@ -128,8 +138,11 @@ export async function startDeskServer(opts: DeskServerOptions = {}) {
     // Hooks wait on the person for permission prompts; keep sockets open.
     server!.requestTimeout = 0;
     server!.headersTimeout = 0;
+    // --- claims --- Read who holds what, and give back files of sessions that are done, before the watcher runs.
+    void claims.recover();
     if (opts.watch !== false) {
       watcher = new SessionWatcher(claude, repo, live, actions, config.pollMs, log);
+      watcher.onEnded = (id, why) => void claims.releaseAll(id, why); // --- claims ---
       watcher.start();
     }
     // Find the session hosts that kept running while the desk was down.
@@ -147,7 +160,7 @@ export async function startDeskServer(opts: DeskServerOptions = {}) {
     }
     await alerts.seed().catch((e) => log(`alerts: ${e.message}`));
     log(`desk server on http://${SERVER_HOST}:${port} (engine ${pin.commit.slice(0, 12)}, ${pin.surface} surface)`);
-    return { server: server!, repo, view, actions, live, hub, tools, permissions, hosted, alerts, shutdown, port };
+    return { server: server!, repo, view, actions, live, hub, tools, permissions, claims, hosted, alerts, shutdown, port };
   } catch (e) {
     await shutdown();
     throw e;

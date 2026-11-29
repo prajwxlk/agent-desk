@@ -12,6 +12,8 @@ export class SessionWatcher {
   private running = false;
   private failures = 0;
   lastError?: string;
+  /** --- claims --- Claude Code reports the session stopped or failed: give back the files it holds. */
+  onEnded?: (sessionId: string, why: string) => void;
 
   constructor(
     private readonly claude: ClaudeCli,
@@ -103,6 +105,8 @@ export class SessionWatcher {
         if (state === "working") l.stoppedIdle = false;
         if (a.waitingFor !== "permission prompt") l.stranded = undefined;
       });
+      // --- claims ---
+      if (state === "stopped" || state === "failed") this.onEnded?.(s.id, `Claude Code reports the session ${state}`);
       // A session whose turn is over can take queued messages, including the
       // first time the desk sees it after a restart.
       if (turnOver) void this.actions.deliverPending(s.id);
