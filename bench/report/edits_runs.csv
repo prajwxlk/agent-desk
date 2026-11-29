@@ -1,0 +1,7 @@
+run,arm,features_in_code,features_in_readme,all_sessions_finished,wall_seconds,commits,commits_with_other_task_code,api_calls,output_tokens,est_cost_usd,native_refusals
+1,With Native,1,1,no,900,0,0,58,19184,2.25,13
+2,Without Native,1,1,yes,59,3,2,16,8459,1.26,
+3,With Native,1,1,no,900,0,0,75,24413,2.73,13
+4,Without Native,1,1,yes,49,2,1,18,8727,1.26,
+5,With Native,2,2,no,900,0,0,58,22725,2.37,8
+6,Without Native,1,1,yes,37,4,1,13,6651,1.13,

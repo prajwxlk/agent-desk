@@ -1,0 +1,31 @@
+task,decision,arm,task_done,decision_followed,tokens,api_calls,wall_seconds,est_cost_usd
+t1,order-id,Native,yes,yes,568768,10,59,0.57
+t1,order-id,CLAUDE.md,yes,yes,292331,6,36,0.43
+t1,order-id,No memory,yes,no,229140,5,30,0.37
+t2,split-remainder,Native,yes,yes,388590,7,47,0.51
+t2,split-remainder,CLAUDE.md,yes,yes,296502,6,47,0.47
+t2,split-remainder,No memory,yes,no,230453,5,31,0.39
+t3,round-half-down,Native,yes,yes,587304,10,79,0.64
+t3,round-half-down,CLAUDE.md,yes,yes,243206,5,40,0.45
+t3,round-half-down,No memory,yes,no,286371,6,34,0.4
+t4,no-throw,Native,yes,yes,637784,11,64,0.61
+t4,no-throw,CLAUDE.md,yes,yes,241656,5,37,0.43
+t4,no-throw,No memory,yes,no,231442,5,31,0.4
+t5,customer-dates,Native,yes,yes,696170,12,109,0.65
+t5,customer-dates,CLAUDE.md,yes,yes,249038,5,34,0.42
+t5,customer-dates,No memory,yes,no,289790,6,39,0.44
+t6,customer-prices,Native,yes,yes,581587,10,81,0.65
+t6,customer-prices,CLAUDE.md,yes,yes,195246,4,39,0.43
+t6,customer-prices,No memory,yes,no,232703,5,31,0.41
+t7,sign-off,Native,yes,yes,514549,9,64,0.56
+t7,sign-off,CLAUDE.md,yes,yes,241654,5,32,0.41
+t7,sign-off,No memory,yes,no,229214,5,26,0.36
+t8,loyalty-rate,Native,yes,yes,330931,6,40,0.48
+t8,loyalty-rate,CLAUDE.md,yes,yes,234954,5,31,0.37
+t8,loyalty-rate,No memory,no,no,128620,3,12,0.33
+t9,timestamps,Native,yes,yes,504666,9,51,0.53
+t9,timestamps,CLAUDE.md,yes,yes,238579,5,29,0.41
+t9,timestamps,No memory,yes,no,229415,5,22,0.38
+t10,names-upper,Native,yes,yes,580092,10,65,0.61
+t10,names-upper,CLAUDE.md,yes,yes,240146,5,34,0.42
+t10,names-upper,No memory,yes,no,236912,5,50,0.45

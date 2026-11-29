@@ -1,0 +1,8 @@
+flow,name,desk_actions,desk_screens,agent_view_keys,agent_view_supported,terminal_keys,desk_modelled_s,agent_view_modelled_s,terminal_modelled_s
+1,See which sessions need you and why,0,1,0,yes,63,0,0,21.69
+2,See what each running session is doing right now,0,1,0,yes,42,0,0,14.46
+2b,Detail for one running session,1,2,1,yes,21,2.8,1.63,7.23
+3,Answer a session's question,2,2,3,yes,25,5.7,3.54,11.05
+4,Answer a permission request,2,2,3,"yes, by attaching",25,5.4,4.89,11.05
+5,Review a finished session's change,5,4,10,partly: report and diff yes; before and after pictures no,31,12.9,9.55,14.08
+6,Hand a file from one session to another,2,2,,no,,5.5,,
