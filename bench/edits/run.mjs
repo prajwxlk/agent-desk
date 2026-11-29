@@ -292,6 +292,11 @@ const WRITE_CMD = new RegExp(
   "m",
 );
 const BRANCH_CMD = /\bgit\s+(?:checkout\s+-[bB]|switch\s+-[cC]|switch\s|checkout\s+(?!--)\S|branch\s+(?!-)\S|worktree\s+add|commit-tree|stash)/;
+// What the desk tells a session about claims: before the deadlock fix "<path> is free now. You can edit it.",
+// after it "<path> is free now and is yours: you can edit it." and, when a wait cycle is broken,
+// "<path> was handed to "<session>" so the two of you don't wait on each other."
+const FREE_NOW = /is free now(?:\. You can edit it| and is yours)/;
+const HANDED_AWAY = /was handed to .{1,200}? so the two of you/;
 
 /**
  * One session's transcript (and its subagents'), counted the same way for both
@@ -309,6 +314,7 @@ function readTranscript(file) {
   let first = null;
   let last = null;
   let freeNow = 0;
+  let handedAway = 0;
   for (const f of files) {
     for (const line of readFileSync(f, "utf8").split("\n")) {
       if (!line.trim()) continue;
@@ -334,8 +340,14 @@ function readTranscript(file) {
         const c = e.message?.content;
         for (const b of Array.isArray(c) ? c : [])
           if (b?.type === "tool_result") results.set(b.tool_use_id, { isError: !!b.is_error, text: textOf(b.content).slice(0, 2000) });
-        if (/is free now\. You can edit it/.test(typeof c === "string" ? c : textOf(c))) freeNow++;
-      } else if (e.type === "attachment" && /is free now\. You can edit it/.test(JSON.stringify(e.attachment ?? {}))) freeNow++;
+        const text = typeof c === "string" ? c : textOf(c);
+        if (FREE_NOW.test(text)) freeNow++;
+        if (HANDED_AWAY.test(text)) handedAway++;
+      } else if (e.type === "attachment") {
+        const text = JSON.stringify(e.attachment ?? {});
+        if (FREE_NOW.test(text)) freeNow++;
+        if (HANDED_AWAY.test(text)) handedAway++;
+      }
     }
   }
   const tokens = { input: 0, output: 0, cacheCreation: 0, cacheRead: 0 };
@@ -401,6 +413,7 @@ function readTranscript(file) {
     deskTools: toolUses.filter((u) => /^mcp__desk__/.test(u.name)).length,
     nativeCloudTools: toolUses.filter((u) => /^mcp__plugin_native/.test(u.name)).length,
     freeNowSeen: freeNow,
+    handedAwaySeen: handedAway,
     gitCommitCommands: bash.filter((c) => /\bgit\b[^\n]*\bcommit\b/.test(c)).length,
     gitPushOrGhCommands: bash.filter((c) => /\bgit\s+push\b|(?:^|[;&|(]\s*)gh\s/m.test(c.split("<<")[0])).map((c) => c.slice(0, 200)),
     shellWritesToTaskFiles: bash.filter((c) => WRITE_CMD.test(c)).map((c) => c.slice(0, 200)),
@@ -519,13 +532,19 @@ async function runNative(ctx, run, project) {
     let m;
     if ((m = /claims: Native refused (\S+) to "(.+?)": (.+) holds it/.exec(l.s))) claimEvents.push({ kind: "refused", atMs: l.t - t0, path: m[1], session: byTitle(m[2])?.task, holder: m[3] });
     else if ((m = /claims: told "(.+?)" that (\S+) is free/.exec(l.s))) claimEvents.push({ kind: "free-now", atMs: l.t - t0, path: m[2], session: byTitle(m[1])?.task });
-    else if ((m = /claims: released (\S+): (.+)/.exec(l.s))) claimEvents.push({ kind: "released", atMs: l.t - t0, path: m[1], why: m[2] });
+    // After the deadlock fix: a wait cycle broken, and the previous holder told its file was handed over.
+    else if ((m = /claims: broke a wait cycle: handed (\S+) from "(.+?)" to "(.+?)"/.exec(l.s)))
+      claimEvents.push({ kind: "cycle-broken", atMs: l.t - t0, path: m[1], from: byTitle(m[2])?.task, session: byTitle(m[3])?.task });
+    else if ((m = /claims: told "(.+?)" that (\S+) was handed to "(.+?)"/.exec(l.s))) claimEvents.push({ kind: "handed-away", atMs: l.t - t0, path: m[2], session: byTitle(m[1])?.task, to: byTitle(m[3])?.task });
+    else if ((m = /claims: released (\S+): (.+)/.exec(l.s))) claimEvents.push({ kind: "released", atMs: l.t - t0, path: m[1], why: m[2], perTask: /^the session reported ".+" (done|dropped)$/.test(m[2]) || undefined });
     else if ((m = /claims: (.+)/.exec(l.s))) claimEvents.push({ kind: "other", atMs: l.t - t0, text: m[1].slice(0, 200) });
     else if ((m = /stop gate: sent (.+?) back/.exec(l.s))) claimEvents.push({ kind: "stop-gate", atMs: l.t - t0, session: byTitle(m[1])?.task });
   }
   for (const s of sessions) {
     s.deskRefused = claimEvents.filter((e) => e.kind === "refused" && e.session === s.task).length;
     s.deskFreeNow = claimEvents.filter((e) => e.kind === "free-now" && e.session === s.task).length;
+    s.deskCycleWins = claimEvents.filter((e) => e.kind === "cycle-broken" && e.session === s.task).length;
+    s.deskHandedAway = claimEvents.filter((e) => e.kind === "handed-away" && e.session === s.task).length;
     s.stopGateBlocks = claimEvents.filter((e) => e.kind === "stop-gate" && e.session === s.task).length;
   }
   writeFileSync(join(consoleDir, "desk.log"), lines.map((l) => `${new Date(l.t).toISOString()} ${l.s}`).join("\n") + "\n");
@@ -694,6 +713,16 @@ function summarize(runs) {
         monthlyUsdStillWorks: rs.filter((r) => r.check?.monthlyUsd?.pass).length,
         wallSeconds: stats(rs.map((r) => r.wallMs / 1000)),
         timedOut: rs.filter((r) => r.timedOut).length,
+        ...(arm === "native"
+          ? {
+              // Claims events per run, from the desk's log.
+              refusals: stats(rs.map((r) => (r.claimEvents ?? []).filter((e) => e.kind === "refused").length)),
+              handovers: stats(rs.map((r) => (r.claimEvents ?? []).filter((e) => e.kind === "free-now").length)),
+              cyclesBroken: stats(rs.map((r) => (r.claimEvents ?? []).filter((e) => e.kind === "cycle-broken").length)),
+              releasesPerTask: stats(rs.map((r) => (r.claimEvents ?? []).filter((e) => e.kind === "released" && e.perTask).length)),
+              everySessionFinished: rs.filter((r) => r.sessions.every((s) => s.finished)).length,
+            }
+          : {}),
         featuresOnBestBranch: stats(rs.map((r) => r.git?.bestBranchFeatures)),
         featuresOnAnyBranch: stats(rs.map((r) => r.git?.featuresOnAnyBranch)),
         extraGitWorktrees: stats(rs.map((r) => (r.git?.worktrees ?? 1) - 1)),
