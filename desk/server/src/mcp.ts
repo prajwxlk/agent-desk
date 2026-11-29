@@ -21,6 +21,8 @@ type Reply = Record<string, unknown>;
 export class DeskTools {
   /** --- claims --- Called once desk_finish is recorded: gives back the files the session holds. */
   onFinish?: (sessionId: string) => Promise<void>;
+  /** --- claims --- Called once a task is reported done or dropped: gives back the files claimed under it. */
+  onTaskEnd?: (sessionId: string, task: { id: string; title: string }, status: "done" | "dropped") => Promise<void>;
 
   constructor(
     private readonly repo: DeskRepo,
@@ -117,6 +119,7 @@ export class DeskTools {
       this.live.update(s.id, (l) => (l.stateAt = new Date().toISOString()));
     }
     if (a.checks_met?.length) await this.repo.markChecks(s.id, a.checks_met);
+    if (a.status === "done" || a.status === "dropped") await this.onTaskEnd?.(s.id, item, a.status); // --- claims ---
     const reply: Reply = { ok: true, task_id: item.id, status: a.status };
     if (a.status === "done" && item.visible !== false && this.shots) {
       const pairs = (await this.repo.listShots(s.id)).filter((p) => p.changeId === item!.id);

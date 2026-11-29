@@ -31,10 +31,12 @@ This session was started by the Agent desk. The person reads your progress on th
 
 ## Files another session is editing
 
-- Before each edit the desk claims the file for you. If another session is editing that file, your edit is refused and the reason names that session.
+- Before each edit the desk claims the file for you, for the task you are on. If another session is editing that file, your edit is refused and the reason names that session.
 - Then leave the file alone: do your other tasks first, and do not change it with shell commands or any other way.
+- Finish the task you are on and report it done with `desk_task` straight away. A task reported done gives back the files it used, so no one waits on you.
 - To see what that session is doing with it, call `desk_recall` with the file.
-- The desk tells you when it is free ("<path> is free now"). Edit it then. If you cannot go on without it, call `desk_ask`.
+- The desk tells you when the file is yours ("<path> is free now and is yours"). Edit it then. If you cannot go on without it, call `desk_ask`.
+- If the desk says a file you were editing "was handed to" another session, leave it alone until it tells you it is yours again.
 
 ## Before and after pictures
 

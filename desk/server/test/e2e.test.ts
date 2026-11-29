@@ -527,11 +527,13 @@ describe.skipIf(!HAS_ENGINE)("desk end to end, with a fake claude", () => {
       expect((await desk!.repo.listFiles(claimsProject)).map((f) => f.path)).toEqual(["index.html"]);
     });
 
-    it("when the holder finishes, Native releases the file and the waiting session is told it is free and edits it", async () => {
+    it("when the holder reports its task done, Native releases the file, the desk hands it to the waiting session, and it edits it", async () => {
       await post(`/sessions/${a}/message`, { text: "Wrap up and finish now." });
+      // A reports "Change index.html" done before it finishes: that alone gives the file back, and B gets it.
+      await until("B to hold index.html", async () => (await holderOf("index.html")) === (await runOf(b)));
       await until("A in Ready to review", async () => (await card(a))?.column === "review");
       await until("B to edit index.html after it was freed", async () => transcript(bShort).some((x) => x.editedAfterFree === "index.html"));
-      expect(transcript(bShort).some((x) => JSON.stringify(x.out ?? "").includes("index.html is free now. You can edit it."))).toBe(true);
+      expect(transcript(bShort).some((x) => JSON.stringify(x.out ?? "").includes("index.html is free now and is yours: you can edit it."))).toBe(true);
       expect(await holderOf("index.html")).toBe(await runOf(b));
       expect(await holds(b, "index.html")).toBe(true);
       expect(await holds(a, "index.html")).toBe(false);
@@ -572,6 +574,53 @@ describe.skipIf(!HAS_ENGINE)("desk end to end, with a fake claude", () => {
       expect(agents().find((x) => x.id === dShort)?.state).toBe("working");
       await post(`/sessions/${d}/stop`);
       await post(`/sessions/${d}/close`);
+    });
+
+    // Two sessions over two files, as in bench/edits. Each needs both files.
+    const editsOf = (short: string) => transcript(short).filter((x) => x.edited).map((x) => x.edited).sort();
+    const heard = (short: string, text: string) => transcript(short).some((x) => JSON.stringify(x.out ?? "").includes(text));
+    const stamps = (dir: string, file: string) => (readFileSync(join(dir, file), "utf8").match(/Edited by the fake session/g) ?? []).length;
+    const heldIn = async (projectId: string) => (await desk!.repo.fileHolders()).filter((h) => h.file.projectId === projectId).map((h) => h.file.path);
+
+    it("two sessions with one task per file both finish: a refused session does its other task, and each task done gives its file back", async () => {
+      const proj = await post("/projects", { mode: "new", name: "Two tasks" });
+      const x = (await post("/sessions", { task: "Add yearly billing. [scenario:tasks:pricing.js,README.md]", projectId: proj.id, place: "here" })).id;
+      await until("X to hold pricing.js", () => holds(x, "pricing.js"));
+      const y = (await post("/sessions", { task: "Add a student discount. [scenario:tasks:pricing.js,README.md]", projectId: proj.id, place: "here" })).id;
+      const [xShort, yShort] = [(await until("X's id", () => shortIdOf(x)))!, (await until("Y's id", () => shortIdOf(y)))!];
+      // Y is refused pricing.js and does README.md first; X then runs into README.md.
+      // Before claims were given back per task, this was the deadlock bench/edits found.
+      await until("X to be refused README.md", async () => transcript(xShort).some((e) => e.refused && e.input.file_path.endsWith("README.md")));
+      expect(transcript(yShort).some((e) => e.refused && e.input.file_path.endsWith("pricing.js"))).toBe(true);
+      await until("both to finish", async () => (await card(x))?.column === "review" && (await card(y))?.column === "review", 90_000);
+      for (const s of [xShort, yShort]) expect(editsOf(s)).toEqual(["README.md", "pricing.js"]);
+      expect(heard(yShort, "pricing.js is free now and is yours")).toBe(true);
+      expect(heard(xShort, "README.md is free now and is yours")).toBe(true);
+      expect([stamps(proj.path, "pricing.js"), stamps(proj.path, "README.md")]).toEqual([2, 2]);
+      // Nothing waited on a cycle here, and nothing is held any more.
+      expect([...transcript(xShort), ...transcript(yShort)].some((e) => JSON.stringify(e.out ?? "").includes("was handed to"))).toBe(false);
+      await until("nothing held", async () => (await heldIn(proj.id)).length === 0);
+      for (const id of [x, y]) await post(`/sessions/${id}/close`);
+    });
+
+    it("two sessions that each need both files, in opposite orders, both finish: the desk breaks the wait cycle", async () => {
+      const proj = await post("/projects", { mode: "new", name: "One task" });
+      const files = async () => (await desk!.repo.listFiles(proj.id)).map((f) => f.path).sort();
+      const x = (await post("/sessions", { task: "Add yearly billing. [scenario:one-task:pricing.js,README.md]", projectId: proj.id, place: "here" })).id;
+      await until("X to hold pricing.js", () => holds(x, "pricing.js"));
+      const y = (await post("/sessions", { task: "Add euro prices. [scenario:one-task:README.md,pricing.js]", projectId: proj.id, place: "here" })).id;
+      await until("Y to hold README.md", () => holds(y, "README.md"));
+      const [xShort, yShort] = [(await until("X's id", () => shortIdOf(x)))!, (await until("Y's id", () => shortIdOf(y)))!];
+      // X waits for README.md (Y's), then Y for pricing.js (X's): a cycle. X has waited longest, so it gets README.md.
+      await until("Y to be told README.md was handed to X", async () => heard(yShort, 'README.md was handed to \\"Add yearly billing\\"'));
+      expect(heard(xShort, "README.md is free now and is yours")).toBe(true);
+      await until("both to finish", async () => (await card(x))?.column === "review" && (await card(y))?.column === "review", 90_000);
+      for (const s of [xShort, yShort]) expect(editsOf(s)).toEqual(["README.md", "pricing.js"]);
+      expect(heard(yShort, "pricing.js is free now and is yours")).toBe(true);
+      expect([stamps(proj.path, "pricing.js"), stamps(proj.path, "README.md")]).toEqual([2, 2]);
+      expect(await files()).toEqual(["README.md", "pricing.js"]);
+      await until("nothing held", async () => (await heldIn(proj.id)).length === 0);
+      for (const id of [x, y]) await post(`/sessions/${id}/close`);
     });
   });
 

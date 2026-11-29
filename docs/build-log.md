@@ -209,3 +209,16 @@ Two more races turned up while fixing these, both from answering at the exact mo
 ## 2026-11-29 Recall and claims together
 
 Recall's `working_now` now fills `holding` from Native's claims, and `desk_recall` returns `being_edited` for asked-about files another session holds. The fake `edit:` scenario calls `desk_recall` after a refused edit, as `rules.md` says, and also hears "free now" when it rides back on a desk tool response instead of a hook. End to end: the refused session's lookup names the holding session and lists the file under its `holding`. `npm test` and `npm run typecheck` pass.
+
+## 2026-11-29 Claims no longer deadlock
+
+**Why.** `bench/edits` (branch `benchmarks`) started three real sessions in one folder, each changing both `pricing.js` and `README.md`. All 3 desk runs deadlocked. A claim was only given back when its session finished. A session refused one file followed "do your other tasks first" and claimed the other file, so two sessions each held the file the other needed. Nothing noticed, and claims never expire. In one run a finished session gave back both files at once, both waiters were told "free now", each took one file, and they deadlocked again.
+
+**Built** (`claims.ts`; Native calls unchanged, see `docs/native-mapping.md`, "File"):
+
+- **Release per task.** Each claim notes the session's task in progress when it is made (kept in the desk's memory, not in Native). `desk_task` with `done` or `dropped` gives back the files claimed under that task and any claim with no task. After a desk restart, existing claims count as "no task". Finishing, Stop, Close, a merge and SessionEnd still give back everything.
+- **One file, one waiter.** A file given back goes straight to the live session that has waited longest for it, claimed under its run: "<path> is free now and is yours: you can edit it." The other waiters keep waiting, now for the new holder. Sessions that are done, stopped or ended are skipped. This replaces telling every waiter at once.
+- **Wait cycles are broken.** After each refused edit, and after each handover, the desk follows the waits (who holds the file, what that holder waits for, and so on; `findWaitCycle`). If they come back, it hands the file of the longest wait in the circle from its holder to its waiter (the same-account takeover Let it edit uses). It tells the previous holder the file "was handed to" that session and that it will be told when it is free again, and records that it now waits for it.
+- **Words.** The refusal reason and `rules.md` now say: finish the task you are on and report it done with `desk_task`, because a task reported done gives back the files it used.
+
+**Checks.** New fake `claude` scenarios `tasks:<a>,<b>` (one task per file; a refused task is put aside while the others go on) and `one-task:<a>,<b>` (one task edits both files in that order). End to end: two `tasks:pricing.js,README.md` sessions both finish with all four edits made; two `one-task` sessions in opposite orders both finish, and the desk breaks their cycle. Run against the old `claims.ts`, the first deadlocks (timed out after 90 s) and the second never breaks the cycle. Unit tests for `findWaitCycle` and `longestWait`. The existing claims tests now expect the file handed to the waiter. `npm test`: 66 tests pass (30 unit, 36 end to end). `npm run typecheck` passes.

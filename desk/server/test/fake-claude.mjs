@@ -25,6 +25,12 @@
  *                     desk keeps the file claimed. If the edit is refused, it works on something
  *                     else, and edits the file once a message says "<path> is free now". A message
  *                     saying "wrap up" makes it finish. Two of these on one file show a clash.
+ *   tasks:<a>,<b>     plan one task per file and do them in order, keeping each file a while before
+ *                     reporting its task done. A task whose edit is refused is put aside (blocked)
+ *                     while it does the others, and picked up again once a message says
+ *                     "<file> is free now". Finishes when every task is done.
+ *   one-task:<a>,<b>  plan one task that edits <a>, then <b>, keeping each a while. A refused edit
+ *                     waits for "<file> is free now". Finishes when both are edited.
  *
  * With "[copy-on-resume]" in the prompt, resuming the session while it is still
  * alive starts a copy under a new id, as Claude Code 2.1.283 does, and the copy
@@ -319,6 +325,8 @@ async function runScenario(id, resumed) {
   const speed = Number(process.env.FAKE_CLAUDE_STEP_MS ?? 150);
 
   let mode = a.mode ?? "default";
+  // Everything the desk has said to the session (hook answers and desk tool responses).
+  let inbox = "";
   const hook = async (event, extra = {}) => {
     const permission_mode = mode === "manual" ? "default" : mode;
     const res = await fetch(hookUrl, {
@@ -328,6 +336,7 @@ async function runScenario(id, resumed) {
     });
     const text = await res.text();
     const out = text ? JSON.parse(text) : {};
+    inbox += text;
     note({ hook: event, out });
     log(id, `hook ${event} -> ${text.slice(0, 200)}`);
     return out;
@@ -369,6 +378,7 @@ async function runScenario(id, resumed) {
     await mcp("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "fake-claude", version: "0" } });
     const r = await mcp("tools/call", { name, arguments: input });
     const out = r.result?.structuredContent ?? r.result?.content?.[0]?.text ?? r.error;
+    inbox += JSON.stringify(out ?? "");
     note({ tool: name, input, out, isError: !!r.result?.isError });
     log(id, `tool ${name} ${r.result?.isError ? "ERROR " : ""}${JSON.stringify(out).slice(0, 200)}`);
     await hook("PostToolUse", { tool_name: `mcp__desk__${name}`, tool_input: input, tool_response: out });
@@ -499,6 +509,67 @@ async function runScenario(id, resumed) {
         break;
       }
     }
+    await stop();
+    end();
+    return;
+  }
+
+  // --- claims --- Several files: one task each (tasks:) or one task for all (one-task:).
+  if (scenario.startsWith("tasks:") || scenario.startsWith("one-task:")) {
+    const files = scenario.slice(scenario.indexOf(":") + 1).split(",");
+    const plan = scenario.startsWith("one-task:")
+      ? [{ title: `Change ${files.join(" and ")}`, files, next: 0 }]
+      : files.map((f) => ({ title: `Change ${f}`, files: [f], next: 0 }));
+    await tool("desk_begin", {
+      goal: `Change ${files.join(" and ")}.`,
+      checks: files.map((f) => `${f} is changed`),
+      tasks: plan.map((t) => ({ title: t.title, visible: false })),
+    });
+    const HOLD = 16; // steps a file is kept after its edit, so another session runs into it
+    let steps = 0;
+    const step = async () => {
+      await pause(Math.max(250, speed));
+      if (steps++ % 4 === 3) await read(files[0]);
+      else await bash(`echo step ${steps}`);
+    };
+    /** True once the desk has said the file is free (and forget that it did). */
+    const heardFree = (f) => {
+      const said = `${f} is free now`;
+      if (!inbox.includes(said)) return false;
+      inbox = inbox.split(said).join("");
+      return true;
+    };
+    const todo = [...plan];
+    const aside = [];
+    while ((todo.length || aside.length) && steps < 2400) {
+      const back = aside.findIndex((t) => heardFree(t.files[t.next]));
+      const t = back >= 0 ? aside.splice(back, 1)[0] : todo.shift();
+      if (!t) {
+        await step(); // nothing to do but wait for a file
+        continue;
+      }
+      await tool("desk_task", { task: t.title, status: "started", doing: `Changing ${t.files.join(" and ")}`, approach: "Edits the files one at a time." });
+      let refused = false;
+      while (t.next < t.files.length) {
+        const f = t.files[t.next];
+        if (!(await edit(f))) {
+          // As rules.md says: look the file up, then do other tasks until it is yours.
+          await tool("desk_recall", { query: `who is editing ${f}`, files: [f] });
+          refused = true;
+          break;
+        }
+        note({ edited: f });
+        t.next++;
+        for (let i = 0; i < HOLD; i++) await step();
+      }
+      if (refused) {
+        if (todo.length) await tool("desk_task", { task: t.title, status: "blocked", note: `Waits for ${t.files[t.next]}` });
+        aside.push(t);
+        continue;
+      }
+      await tool("desk_task", { task: t.title, status: "done", files: t.files });
+    }
+    await tool("desk_finish", { summary: todo.length || aside.length ? "Gave up waiting for a file." : `Changed ${files.join(" and ")}.`, tests: "none" });
     await stop();
     end();
     return;

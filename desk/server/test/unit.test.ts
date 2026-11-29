@@ -21,7 +21,7 @@ import {
   workingNow,
 } from "../src/recall.ts";
 import type { ItemRow, SessionRow } from "../src/native/repo.ts";
-import { claimPath, findRepo, freeNow, realPath, refusalReason } from "../src/claims.ts";
+import { claimPath, findRepo, findWaitCycle, freeNow, handedAway, longestWait, realPath, refusalReason, type WaitEdge } from "../src/claims.ts";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -282,6 +282,45 @@ describe("claim paths", () => {
     expect(r).toMatch(/^index\.html is being edited by another session on this desk, "Restyle the header"/);
     expect(r).toMatch(/shell commands/);
     expect(r).toMatch(/desk_ask/);
-    expect(freeNow("index.html")).toBe("index.html is free now. You can edit it.");
+    expect(r).toMatch(/report it done with desk_task: a task reported done gives back the files it used/);
+    expect(freeNow("index.html")).toBe("index.html is free now and is yours: you can edit it.");
+    expect(handedAway("index.html", "Fix the footer")).toBe(
+      `index.html was handed to "Fix the footer" so the two of you don't wait on each other. You'll be told when it is free again.`,
+    );
+  });
+});
+
+describe("wait cycles", () => {
+  const w = (waiter: string, holder: string, since: string, fileId = `${holder}-file`): WaitEdge => ({ waiter, holder, fileId, since: `2026-11-29T10:00:${since}Z` });
+
+  it("finds none when the waits end at a session that waits for nothing", () => {
+    expect(findWaitCycle("A", [])).toBeNull();
+    expect(findWaitCycle("A", [w("A", "B", "01"), w("B", "C", "02")])).toBeNull();
+    expect(findWaitCycle("A", [w("B", "A", "01")])).toBeNull();
+  });
+  it("finds two sessions waiting on each other", () => {
+    const ab = w("A", "B", "01", "README.md");
+    const ba = w("B", "A", "02", "pricing.js");
+    expect(findWaitCycle("A", [ab, ba])).toEqual([ab, ba]);
+    expect(findWaitCycle("B", [ab, ba])).toEqual([ba, ab]);
+  });
+  it("follows a longer chain back to the start", () => {
+    const edges = [w("A", "B", "03"), w("B", "C", "01"), w("C", "A", "02")];
+    expect(findWaitCycle("A", edges)).toEqual(edges);
+  });
+  it("tries every file a session waits for", () => {
+    const dead = w("A", "C", "01");
+    const ab = w("A", "B", "02");
+    const ba = w("B", "A", "03");
+    expect(findWaitCycle("A", [dead, ab, ba])).toEqual([ab, ba]);
+  });
+  it("ignores a cycle the start is not part of, and a session waiting on itself", () => {
+    expect(findWaitCycle("A", [w("A", "B", "01"), w("B", "C", "02"), w("C", "B", "03")])).toBeNull();
+    expect(findWaitCycle("A", [w("A", "A", "01")])).toBeNull();
+  });
+  it("ends the wait whose waiter has waited longest", () => {
+    const edges = [w("A", "B", "03"), w("B", "C", "01"), w("C", "A", "02")];
+    expect(longestWait(edges)).toBe(edges[1]);
+    expect(longestWait([w("A", "B", "05"), w("B", "A", "05")]).waiter).toBe("A");
   });
 });
