@@ -28,12 +28,22 @@ export interface EngineOptions {
 export interface EngineClient {
   start(): Promise<void>;
   stop(): Promise<void>;
-  /** Call one executor operation and return its structured result. */
-  exec<T = any>(executor: string, operation: string, args: Record<string, unknown>): Promise<T>;
+  /**
+   * Call one executor operation and return its structured result. `runKey`
+   * sends the call under another run than the engine's own (a desk session's run).
+   */
+  exec<T = any>(executor: string, operation: string, args: Record<string, unknown>, opts?: ExecOptions): Promise<T>;
+  /** The run this engine process got from `bootstrap`. */
+  readonly runKey?: string;
   /** Call a tool by its advertised name. */
   call<T = any>(tool: string, args: Record<string, unknown> | (() => Record<string, unknown>)): Promise<T>;
   readonly surface: EngineSurface;
   readonly ready: boolean;
+}
+
+export interface ExecOptions {
+  /** Run key for this call: a key minted for a desk session, or `new:<agent_key>` to mint one. */
+  runKey?: string;
 }
 
 export class EngineError extends Error {
@@ -200,11 +210,12 @@ export class NativeEngine extends EventEmitter implements EngineClient {
     return next;
   }
 
-  exec<T = any>(executor: string, operation: string, args: Record<string, unknown>): Promise<T> {
+  exec<T = any>(executor: string, operation: string, args: Record<string, unknown>, opts: ExecOptions = {}): Promise<T> {
     if (this.opts.surface === "legacy") return this.call<T>(operation, args);
     return this.call<T>(executor, () => {
       const envelope: Record<string, unknown> = { operation, arguments: args, format: "json" };
-      if (this.runKey) envelope.run_key = this.runKey;
+      const runKey = opts.runKey ?? this.runKey;
+      if (runKey) envelope.run_key = runKey;
       return envelope;
     });
   }

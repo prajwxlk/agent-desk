@@ -171,6 +171,12 @@ function SessionCard({ card, now }: { card: SessionCardDTO; now: number }) {
           </span>
           <span className="text-[15px] leading-[1.3] font-semibold">{card.title}</span>
           <span className={cn("text-[13px] leading-[1.4]", stateLineClass(card))}>{card.stateLine}</span>
+          {card.clash && (
+            // --- claims ---
+            <span className="truncate text-xs text-desk-quiet" title={`Waiting for ${card.clash.path} · ${card.clash.holderTitle} is editing it`}>
+              Waiting for {card.clash.path} · {card.clash.holderTitle} is editing it
+            </span>
+          )}
           <ProgressBar done={card.progress.done} total={card.progress.total} />
           <span className="text-xs text-desk-quiet">{card.meta}</span>
         </Link>

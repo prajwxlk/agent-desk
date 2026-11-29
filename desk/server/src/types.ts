@@ -194,6 +194,27 @@ export interface SessionCardDTO {
   liveMode?: PermissionMode;
   /** A mode picked mid-turn, waiting for the session's next step. */
   modeSwitching?: boolean;
+  /** --- claims --- The first file this session waits for: its edit was refused while another session holds it. */
+  clash?: ClashDTO;
+}
+
+// --- claims ---
+/** An edit Native refused because another session holds the file. Live only, never stored. */
+export interface ClashDTO {
+  /** The file's record in Native. */
+  fileId: string;
+  /** Relative to the top folder of the project's repository. */
+  path: string;
+  /** The session holding it, when it is a desk session. */
+  holderId?: string;
+  holderTitle: string;
+  since: string;
+}
+
+/** A file a session holds in Native while it edits it. */
+export interface HeldFileDTO {
+  fileId: string;
+  path: string;
 }
 
 export interface SessionPageDTO {
@@ -215,6 +236,8 @@ export interface SessionPageDTO {
   needsYou: string[];
   cwd?: string;
   attachCommand?: string;
+  /** --- claims --- Files it holds in Native, and the ones it waits for. */
+  files?: { held: HeldFileDTO[]; clashes: ClashDTO[] };
 }
 
 export interface StreamEvent {

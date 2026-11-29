@@ -7,7 +7,7 @@
  * The desk server is the only writer to the database, so the whole desk graph
  * is read once into memory and reloaded after the desk's own writes.
  */
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { EngineClient } from "../engine.ts";
 
 // ---------------------------------------------------------------- rows
@@ -54,6 +54,8 @@ export interface SessionRow {
   sampleAgo?: string;
   sampleActivity?: string[];
   sampleLine?: string;
+  /** --- claims --- The Native run this session's file claims are made under. */
+  runKey?: string;
 }
 
 export interface CheckRow {
@@ -316,6 +318,8 @@ export interface SessionPatch {
   cloudUrl?: string | null;
   permissionMode?: string;
   sampleState?: string | null;
+  /** --- claims --- */
+  runKey?: string;
 }
 
 export interface CreateItemInput {
@@ -577,6 +581,7 @@ export class DeskRepo {
       sampleAgo: r.f.sample_ago || undefined,
       sampleActivity: json<string[]>(r.f.sample_activity, []),
       sampleLine: r.f.sample_line || undefined,
+      runKey: r.f.run_key || undefined, // --- claims ---
     };
   }
 
@@ -657,6 +662,7 @@ export class DeskRepo {
       cloud_url: patch.cloudUrl,
       permission_mode: patch.permissionMode,
       sample_state: patch.sampleState,
+      run_key: patch.runKey, // --- claims ---
     });
     if (Object.keys(f).length) args.facets = f;
     if (!Object.keys(args).length) return;
@@ -1189,4 +1195,152 @@ export class DeskRepo {
     for (const id of order) await this.archive(id, "reset the desk's sample data");
     return order.length;
   }
+
+  // ------------------------------------------------------------ --- claims ---
+  //
+  // One record per file of a project's repository (`Document/note`, desk.role
+  // = file, homed in the project folder). Sessions claim it with Native's own
+  // claim protocol (`start_work`), each under its own run, so Native refuses a
+  // second session's claim. See docs/native-mapping.md, "File".
+
+  private toFile(r: Rec): FileRow {
+    return { id: r.id, projectId: r.homeId ?? "", path: r.f.path ?? r.name, createdAt: r.createdAt };
+  }
+
+  async listFiles(projectId?: string): Promise<FileRow[]> {
+    const g = await this.load();
+    return g
+      .byRole("file")
+      .map((r) => this.toFile(r))
+      .filter((f) => !projectId || f.projectId === projectId);
+  }
+
+  async getFile(id: string): Promise<FileRow | null> {
+    const g = await this.load();
+    const r = g.recs.get(id);
+    return r?.role === "file" ? this.toFile(r) : null;
+  }
+
+  /**
+   * The project's record for a file, created the first time a session edits it.
+   * Callers serialise calls per (project, path); the idempotency key covers a
+   * second desk process replaying the same create.
+   */
+  async ensureFile(projectId: string, path: string): Promise<FileRow> {
+    const existing = (await this.listFiles(projectId)).find((f) => f.path === path);
+    if (existing) return existing;
+    const project = await this.getProject(projectId);
+    if (!project) throw new Error(`no project ${projectId}`);
+    const id = randomUUID();
+    const key = createHash("sha256").update(`${projectId}\n${path}`).digest("hex").slice(0, 32);
+    const made = await this.create(
+      {
+        id,
+        type: "Document",
+        kind: "note",
+        name: path,
+        home_id: projectId,
+        persistence: "enduring",
+        body: `\`${path}\` in the ${project.name} repository, relative to its top folder. Agent desk sessions claim this record in Native while they edit the file, so a second session's edit is refused until it is released.\n`,
+        facets: facets({ role: "file", path }),
+        idempotency_key: `desk-file-${key}`,
+      },
+      `record the file ${path} so sessions can claim it while they edit it`,
+    );
+    return (await this.getFile(made))!;
+  }
+
+  /** The agent identity of this desk process's run: the first two words of the bootstrap key. */
+  private agentKey(): string | undefined {
+    const parts = this.engine.runKey?.split("-");
+    return parts && parts.length === 3 ? `${parts[0]}-${parts[1]}` : undefined;
+  }
+
+  /**
+   * Mint a Native run for a session (`set_intent` under `new:<agent_key>`) and
+   * keep its key on the session record, so its claims survive a desk restart.
+   */
+  async mintSessionRun(sessionId: string, intent: string): Promise<string> {
+    const agent = this.agentKey();
+    const r = await this.engine.exec<any>("coordination_write", "set_intent", { intent: intent.slice(0, 2000) }, { runKey: agent ? `new:${agent}` : "new" });
+    const runKey = r?.run_context?.run_key;
+    if (typeof runKey !== "string" || !runKey) throw new Error("Native did not mint a run for the session");
+    await this.updateSession(sessionId, { runKey }, "keep the Native run this session claims files under");
+    return runKey;
+  }
+
+  /** Claim a file for a run. Refused when another run holds it; claiming again what the run holds is a no-op. */
+  async claimFile(fileId: string, runKey: string): Promise<ClaimResult> {
+    try {
+      const r = await this.engine.exec<any>("coordination_write", "start_work.claim", { record_id: fileId }, { runKey });
+      return { held: true, changed: r?.changed !== false };
+    } catch (e: any) {
+      const msg = String(e?.message ?? e);
+      if (!/already claimed/.test(msg)) throw e;
+      return { held: false, holderRunKey: RUN_IN_MESSAGE.exec(msg)?.[1] };
+    }
+  }
+
+  /**
+   * Release a file. With `expectedHolder`, another run of the desk's account
+   * takes the claim back from that holder (same-account takeover); without it,
+   * only the holding run itself can release.
+   */
+  async releaseFile(fileId: string, runKey: string, expectedHolder?: string): Promise<ReleaseResult> {
+    try {
+      const args: Record<string, unknown> = { record_id: fileId };
+      if (expectedHolder) args.expected_holder_run_key = expectedHolder;
+      await this.engine.exec("coordination_write", "start_work.release", args, { runKey });
+      return { released: true };
+    } catch (e: any) {
+      const msg = String(e?.message ?? e);
+      if (/is not claimed/.test(msg)) return { released: false, free: true };
+      if (/claimed by|holder changed|expected_holder_run_key/.test(msg)) return { released: false, free: false, holderRunKey: RUN_IN_MESSAGE.exec(msg)?.[1] };
+      throw e;
+    }
+  }
+
+  /** Who holds a file now, read from Native without writing. */
+  async fileHolder(fileId: string): Promise<{ claimed: boolean; runKey?: string }> {
+    const r = await this.engine.exec<any>("coordination_read", "start_work.preview", { record_id: fileId });
+    return { claimed: !!r?.claimed, runKey: r?.held_by_run_key ?? r?.work_state?.target?.run_key ?? undefined };
+  }
+
+  /** Every claimed file record with its holding run, from Native's work state (50 records a call). */
+  async fileHolders(): Promise<Array<{ file: FileRow; runKey: string }>> {
+    const g = await this.load();
+    const out: Array<{ file: FileRow; runKey: string }> = [];
+    for (let offset = 0; ; offset += 50) {
+      const r = await this.engine.exec<any>("records_read", "query_record", {
+        steps: [{ step: "filter", types: ["Document"], kinds: ["note"], facets: [{ key: F + "role", eq: "file" }] }],
+        include_coordination: true,
+        limit: 50,
+        offset,
+      });
+      const recs: any[] = r?.records ?? [];
+      for (const rec of recs) {
+        const runKey = rec?.work_state?.state === "claimed" ? rec.work_state.target?.run_key : undefined;
+        const f = g.recs.get(rec?.id);
+        if (runKey && f?.role === "file") out.push({ file: this.toFile(f), runKey });
+      }
+      if (!r?.has_more || !recs.length) break;
+    }
+    return out;
+  }
 }
+
+// ---------------------------------------------------------------- --- claims --- rows
+
+export interface FileRow {
+  id: string;
+  projectId: string;
+  /** Relative to the top folder of the project's repository, with forward slashes. */
+  path: string;
+  createdAt: string;
+}
+
+export type ClaimResult = { held: true; changed: boolean } | { held: false; holderRunKey?: string };
+export type ReleaseResult = { released: true } | { released: false; free: boolean; holderRunKey?: string };
+
+/** A run key in an engine message: handle-disambiguator-run_id. */
+const RUN_IN_MESSAGE = /claimed by run ([a-z]+-[a-z]+-[0-9a-z]{6})\b/;

@@ -46,6 +46,8 @@ export function apiRouter(deps: {
   engineReady: () => boolean;
   version: () => Record<string, unknown>;
   backup: () => Promise<unknown>;
+  /** --- claims --- Hand a file the session waits for over to it. */
+  letEdit?: (sessionId: string, fileId: string) => Promise<unknown>;
 }) {
   const { repo, view, actions, hub } = deps;
   const r = express.Router();
@@ -92,6 +94,12 @@ export function apiRouter(deps: {
   post("/sessions/:id/close", (id) => actions.close(id));
   post("/sessions/:id/retry", (id) => actions.retry(id));
   post("/sessions/:id/mode", (id, b) => actions.setMode(id, b.permissionMode));
+  // --- claims ---
+  post("/sessions/:id/let-edit", (id, b) => {
+    if (typeof b.fileId !== "string" || !b.fileId) throw new ActionError("Say which file.");
+    if (!deps.letEdit) throw new ActionError("File claims are not available on this desk.");
+    return deps.letEdit(id, b.fileId);
+  });
   post("/sessions/:id/stranded", (id, b) => {
     if (!["allow", "deny"].includes(b.decision)) throw new ActionError("Allow or deny.");
     return actions.answerStranded(id, { behavior: b.decision, message: b.message });

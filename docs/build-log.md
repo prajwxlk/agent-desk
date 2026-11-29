@@ -170,3 +170,28 @@ After M6 a separate reviewer read the server cold and reported ten issues; all w
 Two more races turned up while fixing these, both from answering at the exact moment a session ends its turn. The Stop hook now reads questions before messages (the opposite order to the answer's writes). And when the answer arrives while `desk_ask` is still being written, the answer comes back in that response, and the response now says "carry on" instead of "end your turn". `rules.md` says the same.
 
 `npm test`: 22 tests, four clean runs in a row. The real Claude Code smoke test still passes ($0.006).
+
+## 2026-11-29 File claims through Native
+
+**Why.** Two sessions editing one file at once is the worst part of running many of them. Native has a claim protocol (`start_work`) that a plain database does not: one conditional write, a second claimant refused rather than queued, and a same-account takeover. The desk now uses it for files.
+
+**Built.**
+
+- Each file a session edits gets one record in its project folder (`Document/note`, `desk.role = file`, `desk.path` = path from the top of the repository), so the same file in two worktrees is one claim. Files outside the project's repository are never claimed. See `docs/native-mapping.md`, "File".
+- Each session gets its own Native run, minted the first time it edits (`coordination_write.set_intent` under `run_key: "new:<desk agent key>"`, intent "Agent desk session … claims each file before it edits it"), kept as `desk.run_key` on the session record. `engine.ts` can now send a run key per call.
+- PreToolUse for Edit, Write, MultiEdit and NotebookEdit claims the file under the session's run (`coordination_write.start_work.claim`). If another run holds it, Native refuses; the hook denies the edit with a plain reason (who is editing it, on which task, do other tasks first, no shell workarounds, you will be told, `desk_ask` if stuck). A slow or failing engine fails open after 2.5 s.
+- Release (`start_work.release` under the holder's run) on `desk_finish`, the desk's Stop and Close, a merge, the SessionEnd hook, the watcher seeing the session stopped or failed, and at desk start for sessions that are finished, closed, stopped, merged or ended. Then every session that was refused the file is sent "<path> is free now. You can edit it." through the usual message delivery.
+- Clash state is live only (`LiveStore`). Home shows one quiet line on the waiting card; the session page lists the files it holds and, for a clash, **Let it edit**: release with `expected_holder_run_key` = the holder's run, then claim under the waiting session's run.
+- Fake `claude` scenario `edit:<path>`; e2e tests for refusal, release and "free now", Let it edit, and release at restart; unit tests for path keys.
+
+**Verified on a scratch database first.** Two runs of one account: the second claim is refused (`already claimed by run <key> (holder_tier=another_run_of_this_agent)`); the holder claiming again returns `changed: false`; a non-holder release without `expected_holder_run_key` is refused; with it, the takeover works; a stale expectation is refused ("claim holder changed"). The stdio caller is not trusted-local, so these rules hold for the desk.
+
+**Engine facts learned.**
+
+- Claims are not visible in the logical `records` relation, and `agent_activity_claims` / `agent_activity` return no rows for the stdio caller (it is not admitted as an activity reader). Who holds what is read with `records_read.query_record` and `include_coordination: true` (each record's `work_state.target.run_key`, 50 a page) or `coordination_read.start_work.preview`.
+- Every claim and release appends one `record.updated` event under the acting run, so the history is plain SQL over `content_events` (query in the mapping doc).
+- `set_intent` with `new:<agent_key>` mints a fresh run of that agent and returns it in `run_context.run_key`; `run_intents` lists the sessions' intents.
+
+**Checks.** `npm test`: 41 tests pass (17 unit, 24 end to end). `npm run typecheck` passes. The two-session clash and Let it edit were also checked in the browser against a throwaway desk with the fake `claude`.
+
+**Not verified.** With real Claude Code: that a PreToolUse `deny` reaches a `--bg` session the same way, and how a real model behaves after a refusal and after "free now".

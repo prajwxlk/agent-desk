@@ -46,6 +46,9 @@ export class DeskActions {
     return this.launching.has(id) || this.resuming.has(id);
   }
 
+  /** --- claims --- Called when the desk stops, closes or merges a session: gives back the files it holds. */
+  onSessionDone?: (sessionId: string, why: string) => Promise<void>;
+
   constructor(
     private readonly repo: DeskRepo,
     private readonly claude: ClaudeCli,
@@ -460,6 +463,7 @@ export class DeskActions {
     });
     if (out.code !== 0) throw new ActionError(`gh pr merge failed: ${out.text.trim().slice(0, 300)}`);
     await this.repo.updateSession(s.id, { deskState: "merged", lifecycle: "completed" }, "the pull request was merged");
+    await this.onSessionDone?.(s.id, "its pull request was merged"); // --- claims ---
     return { merged: true, output: out.text };
   }
 
@@ -476,12 +480,14 @@ export class DeskActions {
       if (l.cli) l.cli.state = "stopped";
       l.stateAt = new Date().toISOString();
     });
+    await this.onSessionDone?.(s.id, "the person stopped the session"); // --- claims ---
   }
 
   /** Take a session off Home. Nothing is deleted. */
   async close(sessionId: string) {
     const s = await this.mustSession(sessionId);
     await this.repo.updateSession(s.id, { lifecycle: "closed" }, "the person closed the session");
+    await this.onSessionDone?.(s.id, "the person closed the session"); // --- claims ---
   }
 
   // ------------------------------------------------------------ parked and suggested items

@@ -20,6 +20,10 @@
  *   stranded          plan, then wait at a permission prompt no hook reported (only the
  *                     transcript in $CLAUDE_CONFIG_DIR shows the call); on resume, run it again
  *   slow              plan, then keep working (shell commands, now and then a Read) for a long time
+ *   edit:<path>       plan, edit <path> (relative to its folder), then keep working slowly so the
+ *                     desk keeps the file claimed. If the edit is refused, it works on something
+ *                     else, and edits the file once a message says "<path> is free now". A message
+ *                     saying "wrap up" makes it finish. Two of these on one file show a clash.
  *
  * With "[copy-on-resume]" in the prompt, resuming the session while it is still
  * alive starts a copy under a new id, as Claude Code 2.1.283 does, and the copy
@@ -209,6 +213,11 @@ async function runScenario(id, resumed) {
   /** PreToolUse, and the PermissionRequest an "ask" leads to. False when the call may not run. */
   const pre = async (tool_name, tool_input) => {
     const r = await hook("PreToolUse", { tool_name, tool_input });
+    // --- claims --- A denied call does not run, as in Claude Code.
+    if (r.hookSpecificOutput?.permissionDecision === "deny") {
+      note({ refused: tool_name, input: tool_input, reason: r.hookSpecificOutput.permissionDecisionReason });
+      return false;
+    }
     if (r.hookSpecificOutput?.permissionDecision !== "ask") return true;
     const p = await hook("PermissionRequest", { tool_name, tool_input });
     const d = p.hookSpecificOutput?.decision;
@@ -242,11 +251,13 @@ async function runScenario(id, resumed) {
     await hook("PostToolUse", { tool_name: `mcp__desk__${name}`, tool_input: input, tool_response: out });
     return { out, isError: !!r.result?.isError };
   };
+  /** True when the edit ran. */
   const edit = async (file) => {
     const path = join(a.cwd, file);
-    if (!(await pre("Edit", { file_path: path }))) return;
+    if (!(await pre("Edit", { file_path: path }))) return false;
     appendFileSync(path, `\nEdited by the fake session at ${new Date().toISOString()}\n`);
     await hook("PostToolUse", { tool_name: "Edit", tool_input: { file_path: path, old_string: "", new_string: "x" }, tool_response: { filePath: path } });
+    return true;
   };
   const bash = async (command) => {
     if (!(await pre("Bash", { command, description: command }))) return note({ denied: command });
@@ -255,7 +266,7 @@ async function runScenario(id, resumed) {
   const read = async (file) => {
     const path = join(a.cwd, file);
     if (!(await pre("Read", { file_path: path }))) return;
-    await hook("PostToolUse", { tool_name: "Read", tool_input: { file_path: path }, tool_response: { type: "text" } });
+    return hook("PostToolUse", { tool_name: "Read", tool_input: { file_path: path }, tool_response: { type: "text" } });
   };
   const stop = async () => {
     for (let i = 0; i < 3; i++) {
@@ -295,6 +306,13 @@ async function runScenario(id, resumed) {
       note({ rerun: r });
       if (r?.hookSpecificOutput?.decision?.behavior === "allow") await bash(BUILD.command);
       await tool("desk_finish", { summary: r ? `The build ran: ${r.hookSpecificOutput?.decision?.behavior}.` : "Skipped the build.", tests: "none" });
+    } else if (scenario.startsWith("edit:")) {
+      // --- claims --- Resumed with "free now" (its turn had ended) or another message.
+      const file = scenario.slice(5);
+      const edited = a.prompt.includes(`${file} is free now`) && (await edit(file));
+      if (edited) note({ editedAfterFree: file });
+      await tool("desk_task", { task: `Change ${file}`, status: "done", files: edited ? [file] : [] });
+      await tool("desk_finish", { summary: edited ? `Changed ${file} once it was free.` : "Handled your message.", tests: "none" });
     } else if (scenario === "ask" || scenario === "slow") {
       await tool("desk_task", { task: "Write the README section", status: "done", files: ["README.md"], checks_met: [1, 2] });
       await tool("desk_finish", { summary: `Wrote the section, as you answered: ${a.prompt.split("\n")[0].slice(0, 80)}`, tests: "none" });
@@ -303,6 +321,51 @@ async function runScenario(id, resumed) {
       await edit("README.md");
       await tool("desk_task", { task: "Follow up on the message", status: "done", files: ["README.md"] });
       await tool("desk_finish", { summary: "Handled your message.", tests: "none" });
+    }
+    await stop();
+    end();
+    return;
+  }
+
+  // --- claims ---
+  if (scenario.startsWith("edit:")) {
+    const file = scenario.slice(5);
+    const task = `Change ${file}`;
+    await tool("desk_begin", {
+      goal: `Change ${file} and keep the rest of the project tidy.`,
+      checks: [`${file} is changed`],
+      tasks: [
+        { title: task, visible: false },
+        { title: "Tidy the notes", visible: false },
+      ],
+    });
+    await tool("desk_task", { task, status: "started", doing: `Changing ${file}`, approach: `Edits ${file}, then keeps working on it for a while.` });
+    let edited = await edit(file);
+    if (!edited) {
+      await tool("desk_task", { task, status: "blocked", note: `Waits for ${file}` });
+      await tool("desk_task", {
+        task: "Tidy the notes",
+        status: "started",
+        doing: "Tidying the notes while it waits",
+        approach: `Another session is editing ${file}; it comes back to it when the desk says it is free.`,
+      });
+    }
+    for (let i = 0; i < 2400; i++) {
+      await pause(Math.max(250, speed));
+      const heard = JSON.stringify((i % 4 === 3 ? await read("README.md") : await bash(`echo step ${i}`)) ?? "");
+      if (heard.includes(`${file} is free now`)) {
+        await tool("desk_task", { task, status: "started", note: `Editing ${file}`, doing: `Changing ${file}`, approach: `${file} is free now; it makes its change.` });
+        if (await edit(file)) {
+          note({ editedAfterFree: file });
+          edited = true;
+        }
+      }
+      if (/wrap up/i.test(heard)) {
+        await tool("desk_task", { task, status: "done", files: edited ? [file] : [] });
+        await tool("desk_task", { task: "Tidy the notes", status: "done" });
+        await tool("desk_finish", { summary: edited ? `Changed ${file}.` : `Could not change ${file}: another session was editing it.`, tests: "none" });
+        break;
+      }
     }
     await stop();
     end();
