@@ -28,7 +28,8 @@
  *   tasks:<a>,<b>     plan one task per file and do them in order, keeping each file a while before
  *                     reporting its task done. A task whose edit is refused is put aside (blocked)
  *                     while it does the others, and picked up again once a message says
- *                     "<file> is free now". Finishes when every task is done.
+ *                     "<file> is free now"; heard while another task is under way, it makes that
+ *                     change on the spot and reports its task done. Finishes when every task is done.
  *   one-task:<a>,<b>  plan one task that edits <a>, then <b>, keeping each a while. A refused edit
  *                     waits for "<file> is free now". Finishes when both are edited.
  *
@@ -525,7 +526,8 @@ async function runScenario(id, resumed) {
       checks: files.map((f) => `${f} is changed`),
       tasks: plan.map((t) => ({ title: t.title, visible: false })),
     });
-    const HOLD = 16; // steps a file is kept after its edit, so another session runs into it
+    // Steps a file is kept after its edit, so another session runs into it; longer for later tasks.
+    const hold = (t) => 16 + 8 * plan.indexOf(t);
     let steps = 0;
     const step = async () => {
       await pause(Math.max(250, speed));
@@ -560,7 +562,22 @@ async function runScenario(id, resumed) {
         }
         note({ edited: f });
         t.next++;
-        for (let i = 0; i < HOLD; i++) await step();
+        for (let i = 0; i < hold(t); i++) {
+          await step();
+          // Like a real session: told a file it put aside is free, it makes that one-file change
+          // straight away, without starting that task again, and reports it done.
+          const now = aside.findIndex((x) => x.files.length === 1 && heardFree(x.files[x.next]));
+          if (now < 0) continue;
+          const [o] = aside.splice(now, 1);
+          if (!(await edit(o.files[0]))) {
+            aside.push(o);
+            continue;
+          }
+          note({ edited: o.files[0], during: t.title });
+          o.next++;
+          await tool("desk_task", { task: o.title, status: "done", files: o.files });
+          i = 0; // then goes on with this one
+        }
       }
       if (refused) {
         if (todo.length) await tool("desk_task", { task: t.title, status: "blocked", note: `Waits for ${t.files[t.next]}` });

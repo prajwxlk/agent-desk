@@ -592,6 +592,13 @@ describe.skipIf(!HAS_ENGINE)("desk end to end, with a fake claude", () => {
       // Before claims were given back per task, this was the deadlock bench/edits found.
       await until("X to be refused README.md", async () => transcript(xShort).some((e) => e.refused && e.input.file_path.endsWith("README.md")));
       expect(transcript(yShort).some((e) => e.refused && e.input.file_path.endsWith("pricing.js"))).toBe(true);
+      // X reports its pricing task done: pricing.js goes to Y, which edits it while its README task is under way.
+      // It stays with the task it was handed over for, so reporting that task done gives it back at once.
+      await until("Y to report its pricing task done", async () =>
+        transcript(yShort).some((e) => e.tool === "desk_task" && e.input.task === "Change pricing.js" && e.input.status === "done"),
+      );
+      expect(transcript(yShort).find((e) => e.edited === "pricing.js")?.during).toBe("Change README.md");
+      expect([await holds(y, "pricing.js"), await holds(y, "README.md")]).toEqual([false, true]);
       await until("both to finish", async () => (await card(x))?.column === "review" && (await card(y))?.column === "review", 90_000);
       for (const s of [xShort, yShort]) expect(editsOf(s)).toEqual(["README.md", "pricing.js"]);
       expect(heard(yShort, "pricing.js is free now and is yours")).toBe(true);
@@ -613,7 +620,7 @@ describe.skipIf(!HAS_ENGINE)("desk end to end, with a fake claude", () => {
       const [xShort, yShort] = [(await until("X's id", () => shortIdOf(x)))!, (await until("Y's id", () => shortIdOf(y)))!];
       // X waits for README.md (Y's), then Y for pricing.js (X's): a cycle. X has waited longest, so it gets README.md.
       await until("Y to be told README.md was handed to X", async () => heard(yShort, 'README.md was handed to \\"Add yearly billing\\"'));
-      expect(heard(xShort, "README.md is free now and is yours")).toBe(true);
+      await until("X to be told README.md is its", async () => heard(xShort, "README.md is free now and is yours"));
       await until("both to finish", async () => (await card(x))?.column === "review" && (await card(y))?.column === "review", 90_000);
       for (const s of [xShort, yShort]) expect(editsOf(s)).toEqual(["README.md", "pricing.js"]);
       expect(heard(yShort, "pricing.js is free now and is yours")).toBe(true);

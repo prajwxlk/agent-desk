@@ -188,9 +188,11 @@ interface Held {
   projectId: string;
   path: string;
   /**
-   * The session's task in progress when it last claimed the file: the file goes
-   * back when that task is reported done or dropped. None after a desk restart,
-   * or when no task was in progress; then any task reported done gives it back.
+   * The session's task in progress when it claimed the file (for a file handed
+   * to it: when it was refused the file): the file goes back when that task is
+   * reported done or dropped. Editing the file again under another task does not
+   * change it. None after a desk restart, or when no task was in progress; then
+   * any task reported done gives it back, and the next edit records a task.
    */
   taskId?: string;
 }
@@ -282,7 +284,10 @@ export class FileClaims {
       const task = currentTask(await items);
       if (r.held) {
         const before = this.held.get(f.id);
-        this.held.set(f.id, { runKey, sessionId: s.id, projectId: project.id, path, taskId: task?.id });
+        // A file the session holds already stays with the task it was claimed for:
+        // sessions often edit it again while another task is in progress.
+        const taskId = (before?.runKey === runKey ? before.taskId : undefined) ?? task?.id;
+        this.held.set(f.id, { runKey, sessionId: s.id, projectId: project.id, path, taskId });
         this.waitTask.delete(waitKey(s.id, f.id));
         this.dropClash(s.id, f.id);
         if (before?.runKey !== runKey) {
