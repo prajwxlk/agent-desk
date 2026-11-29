@@ -66,6 +66,10 @@ export interface SessionRow {
   cloudUrl?: string;
   /** `claude --permission-mode` chosen at start; unset means the desk's default. */
   permissionMode?: string;
+  /** "host": driven through the Agent SDK by a session host. Unset: a `claude --bg` session. */
+  runtime?: "host" | "bg";
+  /** Model picked on the desk; unset means the desk's default. */
+  model?: string;
   startedFromItemId?: string;
   sample?: boolean;
   /** Seed only: the state the sample session is shown in when no CLI session backs it. */
@@ -313,6 +317,7 @@ export interface CreateSessionInput {
   claudeSessionId?: string;
   shortId?: string;
   permissionMode?: string;
+  runtime?: "host" | "bg";
   startedFromItemId?: string;
   lifecycle?: Lifecycle;
   sample?: { state: string; ago?: string; activity?: string[]; line?: string };
@@ -336,6 +341,7 @@ export interface SessionPatch {
   tests?: string | null;
   cloudUrl?: string | null;
   permissionMode?: string;
+  model?: string | null;
   sampleState?: string | null;
   /** --- claims --- */
   runKey?: string;
@@ -594,6 +600,8 @@ export class DeskRepo {
       tests: (r.f.tests as any) || undefined,
       cloudUrl: r.f.cloud_url || undefined,
       permissionMode: r.f.permission_mode || undefined,
+      runtime: r.f.runtime === "host" ? "host" : undefined,
+      model: r.f.model || undefined,
       startedFromItemId: r.f.started_from || undefined,
       sample: r.f.sample === "true",
       sampleState: r.f.sample_state || undefined,
@@ -646,6 +654,7 @@ export class DeskRepo {
           claude_session_id: input.claudeSessionId,
           short_id: input.shortId,
           permission_mode: input.permissionMode,
+          runtime: input.runtime,
           started_from: input.startedFromItemId,
           created_at: input.createdAt,
           sample: input.sample ? true : undefined,
@@ -680,6 +689,7 @@ export class DeskRepo {
       tests: patch.tests,
       cloud_url: patch.cloudUrl,
       permission_mode: patch.permissionMode,
+      model: patch.model,
       sample_state: patch.sampleState,
       run_key: patch.runKey, // --- claims ---
     });

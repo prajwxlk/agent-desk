@@ -5,11 +5,47 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import type {
-  ActivityDTO, NoteDTO, PermissionDTO, PermissionMode, ProjectDTO, SessionCardDTO, SessionPageDTO, StreamEvent,
+  ActivityDTO, ConsoleEntry, ConsoleEvent, NoteDTO, PermissionDTO, PermissionMode, ProjectDTO, SessionCardDTO, SessionPageDTO, StreamEvent,
 } from "@server/types";
+import { beep, electSoundLeader, unlockAudioOnFirstGesture } from "@/lib/sound";
 
-export type { ActivityDTO, NoteDTO, PermissionMode, ProjectDTO, SessionCardDTO, SessionPageDTO };
+export type { ActivityDTO, ConsoleEntry, NoteDTO, PermissionMode, ProjectDTO, SessionCardDTO, SessionPageDTO };
+
+export interface McpServer {
+  name: string;
+  target: string;
+  status: "connected" | "needs-auth" | "failed" | "unknown";
+  statusText: string;
+}
+export interface Plugin {
+  id: string;
+  version?: string;
+  scope?: string;
+  enabled?: boolean;
+  installPath?: string;
+  errors?: string[];
+}
+export interface Marketplace {
+  name: string;
+  source?: string;
+  repo?: string;
+  path?: string;
+}
+export interface SkillEntry {
+  kind: "skill" | "command" | "agent";
+  name: string;
+  description: string;
+  from: string;
+  path: string;
+}
+export interface ClaudeOverview {
+  version: string | null;
+  bundledVersion: string | null;
+  sessionBin: "bundled" | "custom";
+  auth: { loggedIn: boolean; method: string | null; email: string | null; org: string | null; plan: string | null };
+}
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number) {
@@ -54,6 +90,48 @@ export const api = {
   setMode: (id: string, permissionMode: PermissionMode) => call<{ permissionMode: PermissionMode }>(`/sessions/${id}/mode`, { method: "POST", body: JSON.stringify({ permissionMode }) }),
   // --- claims ---
   letEdit: (id: string, fileId: string) => call<{ ok: true; path: string }>(`/sessions/${id}/let-edit`, { method: "POST", body: JSON.stringify({ fileId }) }),
+
+  // The Console: what a terminal does.
+  console: (id: string) => call<ConsoleEntry[]>(`/sessions/${id}/console`),
+  send: (id: string, text: string, images?: Array<{ mediaType: string; data: string }>) =>
+    call<{ sent: boolean }>(`/sessions/${id}/send`, { method: "POST", body: JSON.stringify({ text, images }) }),
+  command: (id: string, text: string) =>
+    call<{ sent?: boolean; route?: "send" | "desk" | "terminal"; name?: string; args?: string; terminalCommand?: string; result?: any }>(`/sessions/${id}/command`, {
+      method: "POST",
+      body: JSON.stringify({ text }),
+    }),
+  bash: (id: string, command: string) => call<{ code: number; output: string }>(`/sessions/${id}/bash`, { method: "POST", body: JSON.stringify({ command }) }),
+  interrupt: (id: string) => call(`/sessions/${id}/interrupt`, { method: "POST" }),
+  setModel: (id: string, model: string) => call(`/sessions/${id}/model`, { method: "POST", body: JSON.stringify({ model }) }),
+  end: (id: string) => call<{ ended: boolean; command: string }>(`/sessions/${id}/end`, { method: "POST" }),
+  reload: (id: string) => call(`/sessions/${id}/reload`, { method: "POST" }),
+  rewind: (id: string, uuid: string, dryRun: boolean) =>
+    call<{ canRewind: boolean; error?: string; filesChanged?: string[]; insertions?: number; deletions?: number }>(`/sessions/${id}/rewind`, {
+      method: "POST",
+      body: JSON.stringify({ uuid, dryRun }),
+    }),
+  contextUsage: (id: string) => call<{ totalTokens?: number; maxTokens?: number; percentage?: number }>(`/sessions/${id}/context`),
+  sessionMcp: (id: string) => call<Array<{ name: string; status: string; error?: string }>>(`/sessions/${id}/mcp`),
+  sessionMcpAction: (id: string, name: string, action: "reconnect" | "enable" | "disable") =>
+    call(`/sessions/${id}/mcp`, { method: "POST", body: JSON.stringify({ name, action }) }),
+  files: (id: string, q: string) => call<string[]>(`/sessions/${id}/files?q=${encodeURIComponent(q)}`),
+
+  // Claude Code itself.
+  claudeOverview: () => call<ClaudeOverview>("/claude/overview"),
+  login: () => call("/claude/auth/login", { method: "POST" }),
+  mcpList: (projectId?: string) => call<McpServer[]>(`/claude/mcp${projectId ? `?projectId=${projectId}` : ""}`),
+  mcpAdd: (b: { name: string; transport: string; target: string; scope: string; projectId?: string; env?: Record<string, string>; headers?: Record<string, string> }) =>
+    call("/claude/mcp", { method: "POST", body: JSON.stringify(b) }),
+  mcpRemove: (name: string, projectId?: string) => call(`/claude/mcp/${encodeURIComponent(name)}${projectId ? `?projectId=${projectId}` : ""}`, { method: "DELETE" }),
+  mcpLogin: (name: string, projectId?: string) => call(`/claude/mcp/${encodeURIComponent(name)}/login`, { method: "POST", body: JSON.stringify({ projectId }) }),
+  plugins: () => call<Plugin[]>("/claude/plugins"),
+  pluginsAvailable: () => call<any[]>("/claude/plugins/available"),
+  pluginAction: (action: "install" | "uninstall" | "enable" | "disable" | "update", id: string) =>
+    call<{ reloaded: number }>(`/claude/plugins/${action}`, { method: "POST", body: JSON.stringify({ id }) }),
+  marketplaces: () => call<Marketplace[]>("/claude/marketplaces"),
+  marketplaceAdd: (source: string) => call("/claude/marketplaces", { method: "POST", body: JSON.stringify({ source }) }),
+  marketplaceRemove: (name: string) => call(`/claude/marketplaces/${encodeURIComponent(name)}`, { method: "DELETE" }),
+  skills: (projectId?: string) => call<SkillEntry[]>(`/claude/skills${projectId ? `?projectId=${projectId}` : ""}`),
 };
 
 export const keys = {
@@ -120,6 +198,10 @@ export function useDeskStream() {
   const qc = useQueryClient();
   const [connected, setConnected] = useState(true);
   useEffect(() => {
+    unlockAudioOnFirstGesture();
+    electSoundLeader();
+  }, []);
+  useEffect(() => {
     let es: EventSource | null = null;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const open = () => {
@@ -144,6 +226,15 @@ export function useDeskStream() {
           for (const fn of activityListeners) fn(ev.sessionId, ev.activity);
           return;
         }
+        if (ev.type === "alert" && ev.alert) {
+          void beep(ev.alert.kind);
+          return;
+        }
+        if (ev.type === "claude" && ev.message) {
+          toast(ev.message);
+          void qc.invalidateQueries({ queryKey: ["claude"] });
+          return;
+        }
         if (ev.type === "sessions") void qc.invalidateQueries({ queryKey: keys.sessions });
         if (ev.type === "session" && ev.sessionId) void qc.invalidateQueries({ queryKey: keys.session(ev.sessionId) });
         if (ev.type === "notes") {
@@ -160,4 +251,57 @@ export function useDeskStream() {
     };
   }, [qc]);
   return connected;
+}
+
+/**
+ * A session's Console: the conversation as the terminal shows it. Loads once,
+ * then follows the session's own stream (partial text included).
+ */
+export function useConsole(sessionId: string, enabled = true) {
+  const [entries, setEntries] = useState<ConsoleEntry[] | null>(null);
+  useEffect(() => {
+    if (!enabled) return;
+    let es: EventSource | null = null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let closed = false;
+    const open = () => {
+      es = new EventSource(`/api/sessions/${sessionId}/console/stream`);
+      es.onmessage = (m) => {
+        let ev: ConsoleEvent;
+        try {
+          ev = JSON.parse(m.data);
+        } catch {
+          return;
+        }
+        if (ev.op === "reset") setEntries(ev.entries ?? []);
+        else if (ev.op === "upsert" && ev.entry) {
+          const e = ev.entry;
+          setEntries((cur) => {
+            const list = cur ?? [];
+            const i = list.findIndex((x) => x.id === e.id);
+            if (i < 0) {
+              // Streaming text stays last until the full message replaces it.
+              const p = list.findIndex((x) => x.id === "partial");
+              if (p >= 0 && e.id !== "partial") return [...list.slice(0, p), e, ...list.slice(p)];
+              return [...list, e];
+            }
+            const next = list.slice();
+            next[i] = e;
+            return next;
+          });
+        } else if (ev.op === "remove" && ev.id) setEntries((cur) => (cur ?? []).filter((x) => x.id !== ev.id));
+      };
+      es.onerror = () => {
+        es?.close();
+        if (!closed) timer = setTimeout(open, 2000);
+      };
+    };
+    open();
+    return () => {
+      closed = true;
+      if (timer) clearTimeout(timer);
+      es?.close();
+    };
+  }, [sessionId, enabled]);
+  return entries;
 }

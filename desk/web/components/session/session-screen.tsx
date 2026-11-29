@@ -3,7 +3,7 @@ import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { ChevronRight, FileText, LayoutGrid, Maximize2, Play, X } from "lucide-react";
+import { ChevronRight, FileText, LayoutGrid, Maximize2, Play, SquareTerminal, X } from "lucide-react";
 import type { ItemDTO, SessionPageDTO, ShotPairDTO } from "@server/types";
 import { api, useDeskMutation, useSession } from "@/lib/api";
 import { ago, placeLabel, plural, useNow } from "@/lib/format";
@@ -14,6 +14,8 @@ import { Dialog, DialogClose, DialogContent, DialogTitle } from "@/components/ui
 import { LeftPanel } from "@/components/session/left-panels";
 import { BeforeAfterDialog } from "@/components/session/before-after-dialog";
 import { ModeMenu } from "@/components/session/mode-menu";
+import { ConsoleView } from "@/components/session/console-view";
+import { SoundToggle } from "@/components/sound-toggle";
 import { cn } from "@/lib/utils";
 
 type DialogKind = "goal" | "changes" | null;
@@ -25,8 +27,23 @@ export function SessionScreen({ id }: { id: string }) {
   const now = useNow();
   const [dlg, setDlg] = React.useState<DialogKind>(null);
   const [ba, setBa] = React.useState<string | null>(null);
+  // Overview (the session page) or Console (the conversation, as a terminal shows it). Kept in the URL.
+  const [view, setViewState] = React.useState<"overview" | "console">("overview");
+  React.useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("view") === "console") setViewState("console");
+  }, []);
+  const setView = (v: "overview" | "console") => {
+    setViewState(v);
+    const url = new URL(window.location.href);
+    if (v === "console") url.searchParams.set("view", "console");
+    else url.searchParams.delete("view");
+    window.history.replaceState(null, "", url);
+  };
 
-  const stop = useDeskMutation(() => api.stop(id), { onSuccess: () => toast("Session stopped. Send it a message to resume it."), onError: (e) => toast.error(e.message) });
+  const stop = useDeskMutation(() => api.stop(id), {
+    onSuccess: () => toast(page?.card.runtime === "host" ? "Stopped, as Esc does. Send it a message to carry on." : "Session stopped. Send it a message to resume it."),
+    onError: (e) => toast.error(e.message),
+  });
 
   if (error) {
     return (
@@ -57,12 +74,23 @@ export function SessionScreen({ id }: { id: string }) {
   const checksMet = page.goal?.checks.filter((x) => x.met).length ?? 0;
   const captured = page.shots.filter((s) => s.after || s.sample?.after).length;
   const working = c.state === "working" || c.state === "starting";
-  const openCode = () => {
-    const cmd = page.attachCommand;
+  const openCode = async () => {
+    let cmd = page.attachCommand;
     if (!cmd) return toast("This session has no Claude Code session to open.");
+    if (c.runtime === "host" && page.terminal?.live) {
+      // Two processes must never share one conversation: the desk lets go first.
+      if (page.terminal.state === "running") return toast("It is working. Press Stop first, then open it in Claude Code.");
+      try {
+        cmd = (await api.end(id)).command;
+      } catch (e: any) {
+        return toast.error(e.message);
+      }
+    }
     void navigator.clipboard?.writeText(cmd).catch(() => {});
     toast(`Copied: ${cmd}. Paste it in a terminal to open this session in Claude Code.`);
   };
+  const hasConsole = !!page.terminal;
+  const showConsole = hasConsole && view === "console";
 
   return (
     <Frame onContext={() => desk.openContext({ scope: "session", id: c.id, label: c.title, projectId: c.project.id })}>
@@ -78,6 +106,22 @@ export function SessionScreen({ id }: { id: string }) {
             <h1 className="mt-1 mb-0 text-[22px] font-semibold tracking-[-0.01em]">{c.title}</h1>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {hasConsole && (
+              <div role="tablist" aria-label="Session view" className="mr-1 flex h-9 items-center rounded-lg bg-desk-fill p-0.5">
+                {(["overview", "console"] as const).map((v) => (
+                  <button
+                    key={v}
+                    type="button"
+                    role="tab"
+                    aria-selected={view === v}
+                    onClick={() => setView(v)}
+                    className={cn("h-8 cursor-pointer rounded-md px-3 text-[13px] font-medium", view === v ? "bg-white shadow-sm" : "text-desk-mid hover:text-foreground")}
+                  >
+                    {v === "overview" ? "Overview" : "Console"}
+                  </button>
+                ))}
+              </div>
+            )}
             {needsLabel && <span className="text-[13px] text-desk-quiet">{needsLabel}</span>}
             {nextId && nextId !== c.id && (
               <Link
@@ -88,7 +132,8 @@ export function SessionScreen({ id }: { id: string }) {
                 <ChevronRight className="size-4" />
               </Link>
             )}
-            <ModeMenu card={c} />
+            {/* The Console has its own mode chip (and Shift+Tab) by the composer. */}
+            {!showConsole && <ModeMenu card={c} />}
             {working && (
               <OutlineButton onClick={() => stop.mutate(undefined)} disabled={stop.isPending}>
                 Stop
@@ -99,7 +144,7 @@ export function SessionScreen({ id }: { id: string }) {
                 Open on claude.ai
               </a>
             ) : (
-              <OutlineButton onClick={openCode}>Open in Claude Code</OutlineButton>
+              <OutlineButton onClick={() => void openCode()}>Open in Claude Code</OutlineButton>
             )}
           </div>
         </div>
@@ -117,6 +162,11 @@ export function SessionScreen({ id }: { id: string }) {
         </p>
       </header>
 
+      {showConsole ? (
+        <div className="mt-4 flex min-h-0 flex-1 flex-col border-t border-border">
+          <ConsoleView page={page} />
+        </div>
+      ) : (
       <div className="desk-scroll flex min-h-0 flex-1 items-start gap-14 overflow-auto px-10 pt-9 pb-8 max-[860px]:flex-col [@media(max-height:860px)]:pt-6 [@media(max-height:860px)]:pb-5">
         <div className="flex min-w-0 flex-[0_1_580px] flex-col max-[860px]:w-full">
           <LeftPanel page={page} now={now} onOpenChanges={() => setDlg("changes")} />
@@ -162,6 +212,7 @@ export function SessionScreen({ id }: { id: string }) {
           <BeforeAfterCard shots={page.shots} captured={captured} onOpen={(pid) => setBa(pid)} />
         </div>
       </div>
+      )}
 
       <GoalDialog page={page} open={dlg === "goal"} onOpenChange={(v) => setDlg(v ? "goal" : null)} />
       <ChangesDialog page={page} open={dlg === "changes"} onOpenChange={(v) => setDlg(v ? "changes" : null)} onOpenCode={openCode} />
@@ -196,6 +247,12 @@ function Frame({ children, onContext }: { children: React.ReactNode; onContext: 
         <button type="button" onClick={onContext} aria-label="Context notes" className="flex size-9 cursor-pointer items-center justify-center rounded-lg hover:bg-desk-pressed">
           <FileText className="size-[18px]" />
         </button>
+        <Link href="/claude" aria-label="Claude Code: MCP servers, plugins, skills" className="flex size-9 items-center justify-center rounded-lg hover:bg-desk-pressed">
+          <SquareTerminal className="size-[18px]" />
+        </Link>
+        <div className="mt-auto">
+          <SoundToggle compact />
+        </div>
       </aside>
       <main className="flex min-w-0 flex-1 flex-col">{children}</main>
     </div>

@@ -495,6 +495,7 @@ function CommandMenu({ open, onOpenChange, desk }: { open: boolean; onOpenChange
           <CommandItem onSelect={() => run(() => desk.openContext())}>Add a note to context</CommandItem>
           <CommandItem onSelect={() => run(() => desk.openNewProject())}>New project</CommandItem>
           <CommandItem onSelect={() => run(() => router.push("/"))}>All sessions</CommandItem>
+          <CommandItem onSelect={() => run(() => router.push("/claude"))}>Claude Code: MCP servers, plugins, skills</CommandItem>
         </CommandGroup>
         {groups.map(([label, list]) =>
           list.length ? (

@@ -15,7 +15,7 @@ Read `PLAN.md` first. It is the spec. `README.md` says how to run things. `docs/
 
 - Only the desk server starts the engine. Never register `mcp-stdio` in a Claude Code config for `data/native.db`: the engine allows one writer per database file.
 - Only `desk/server/src/native/repo.ts` knows Native type and kind names. Everything else uses its typed functions.
-- Only `desk/server/src/claude.ts` runs the `claude` CLI.
+- Only `desk/server/src/claude.ts` runs the `claude` CLI, and only `desk/server/src/host/` runs sessions through the Agent SDK (`driver.ts` starts and talks to the hosts).
 - Live, short-lived state (session state, the activity line) comes from Claude Code and is never stored. Anything that must outlive a session goes into Native.
 
 ## Checks
