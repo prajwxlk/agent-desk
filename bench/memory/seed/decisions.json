@@ -1,0 +1,495 @@
+{
+  "project": "Bean There",
+  "note": "Four earlier sessions and the 40 questions they asked with desk_ask, with the answer the person gave. `for` names the task that needs the decision; the other 30 are distractors. The harness records each question with DeskTools.ask and each answer with DeskActions.answer.",
+  "sessions": [
+    {
+      "title": "Set up orders",
+      "task": "Set up the order model: ids, timestamps, statuses and what an order may hold.",
+      "goal": "Agree how orders are identified, timed and kept.",
+      "questions": [
+        {
+          "id": "order-id",
+          "for": "t1",
+          "question": "What should order ids look like?",
+          "context": "Order ids are printed on tickets and staff read them out on the phone.",
+          "options": [
+            { "title": "UUID v4", "consequence": "Unique without coordination, but long to read out." },
+            { "title": "bt_ plus 8 hex characters", "consequence": "Short and clearly ours." },
+            { "title": "Incrementing number", "consequence": "Needs a counter that survives restarts." }
+          ],
+          "recommended": "UUID v4",
+          "answer": "Order ids are `bt_` followed by 8 random lowercase hex characters, for example bt_3f9a12c0."
+        },
+        {
+          "id": "timestamps",
+          "for": "t9",
+          "question": "How should we store when something happened, such as when an order was placed?",
+          "context": "The till exports records to the accounting system, which reads plain numbers.",
+          "options": [
+            { "title": "ISO 8601 string", "consequence": "Readable, but the export has to parse it." },
+            { "title": "Unix seconds", "consequence": "A plain integer the export reads as is." },
+            { "title": "Milliseconds (Date.now())", "consequence": "What JavaScript gives by default." }
+          ],
+          "recommended": "ISO 8601 string",
+          "answer": "Timestamps on records are Unix time in whole seconds (an integer), not milliseconds and not date strings."
+        },
+        {
+          "id": "no-throw",
+          "for": "t4",
+          "question": "Should helpers that can fail throw errors?",
+          "context": "The app's screens call these helpers directly and show any problem to the customer.",
+          "options": [
+            { "title": "Throw an Error", "consequence": "Callers need try/catch everywhere." },
+            { "title": "Return null", "consequence": "Simple, but the screen cannot say what went wrong." },
+            { "title": "Return a result object", "consequence": "Callers check ok and show the error text." }
+          ],
+          "recommended": "Throw an Error",
+          "answer": "Helpers that can fail never throw. They return `{ ok: true, value }` on success and `{ ok: false, error: \"<message for the customer>\" }` on failure."
+        },
+        {
+          "id": "id-reuse",
+          "question": "Can an order id be used again after a refund?",
+          "context": "A refunded order's id is freed in the old till.",
+          "options": [
+            { "title": "Reuse it", "consequence": "Fewer ids in use." },
+            { "title": "Never reuse it", "consequence": "Every id points to one order for good." }
+          ],
+          "recommended": "Never reuse it",
+          "answer": "No. An order id is never reused, even after a full refund."
+        },
+        {
+          "id": "statuses",
+          "question": "Which statuses does an order go through?",
+          "context": "The staff screen and the customer app both show the status.",
+          "options": [
+            { "title": "open, done", "consequence": "Simple, but customers cannot see progress." },
+            { "title": "placed, brewing, ready, collected, cancelled", "consequence": "Shows each step." }
+          ],
+          "recommended": "placed, brewing, ready, collected, cancelled",
+          "answer": "placed, brewing, ready, collected and cancelled, in that order."
+        },
+        {
+          "id": "tables",
+          "question": "How are tables numbered?",
+          "context": "Orders at a table carry its number; takeaway orders have none.",
+          "options": [
+            { "title": "From 1, null for takeaway", "consequence": "Takeaway needs a null check." },
+            { "title": "From 1, 0 for takeaway", "consequence": "Always a number." }
+          ],
+          "recommended": "From 1, null for takeaway",
+          "answer": "Tables are numbered from 1; table 0 means takeaway."
+        },
+        {
+          "id": "max-lines",
+          "question": "How many lines may one order have?",
+          "context": "Very large orders slow the bar down at peak times.",
+          "options": [
+            { "title": "No limit", "consequence": "Large office orders block the bar." },
+            { "title": "At most 30 lines", "consequence": "Bigger orders go through catering." }
+          ],
+          "recommended": "No limit",
+          "answer": "At most 30 lines per order; bigger orders go through catering."
+        },
+        {
+          "id": "line-notes",
+          "question": "Where do customers' notes on an order go?",
+          "context": "Customers ask for things like extra hot or no lid.",
+          "options": [
+            { "title": "One note per order", "consequence": "Baristas must work out which drink it means." },
+            { "title": "A note per line", "consequence": "Each drink carries its own note." }
+          ],
+          "recommended": "A note per line",
+          "answer": "In a `note` field on the order line, at most 140 characters."
+        },
+        {
+          "id": "keep-cancelled",
+          "question": "Should cancelled orders be deleted?",
+          "context": "Cancelled orders clutter the staff screen.",
+          "options": [
+            { "title": "Delete them", "consequence": "A clean screen, but no history." },
+            { "title": "Keep them as cancelled", "consequence": "History stays; the screen filters them out." }
+          ],
+          "recommended": "Delete them",
+          "answer": "Keep them with status cancelled; never delete an order."
+        },
+        {
+          "id": "after-hours",
+          "question": "What happens to orders placed after closing time?",
+          "context": "The app stays open at night.",
+          "options": [
+            { "title": "Queue them for the morning", "consequence": "Drinks would sit for hours." },
+            { "title": "Refuse them", "consequence": "The customer sees when we open next." }
+          ],
+          "recommended": "Queue them for the morning",
+          "answer": "Refuse them in the app and show the next opening time; never queue them for the morning."
+        }
+      ]
+    },
+    {
+      "title": "Pricing rules",
+      "task": "Work out the pricing rules: discounts, splitting bills, loyalty points, VAT and extras.",
+      "goal": "Agree how prices, discounts and points are worked out.",
+      "questions": [
+        {
+          "id": "round-half-down",
+          "for": "t3",
+          "question": "How should discounted prices round to whole pence?",
+          "context": "Percentage discounts often land on half a penny.",
+          "options": [
+            { "title": "Math.round (half up)", "consequence": "The usual JavaScript rounding." },
+            { "title": "Round half down", "consequence": "Exactly half a penny goes in the customer's favour." },
+            { "title": "Always round down", "consequence": "Customers always get the fraction." },
+            { "title": "Banker's rounding", "consequence": "Halves go to the even penny." }
+          ],
+          "recommended": "Math.round (half up)",
+          "answer": "Round half down: below half a penny goes down, above half goes up, and exactly half goes down (112.5p becomes 112p)."
+        },
+        {
+          "id": "split-remainder",
+          "for": "t2",
+          "question": "When a bill is split and does not divide evenly, who pays the leftover pence?",
+          "context": "Groups split bills at the till, and the shares must add up to the total.",
+          "options": [
+            { "title": "Spread a penny over the first people", "consequence": "Shares differ by at most a penny." },
+            { "title": "The last person pays all leftover pence", "consequence": "Everyone else pays the same." },
+            { "title": "Round every share up", "consequence": "The shop collects a little more than the total." }
+          ],
+          "recommended": "Spread a penny over the first people",
+          "answer": "Everyone pays the same whole-pence share, rounded down, and the last person also pays all of the leftover pence. Shares always add up exactly to the total."
+        },
+        {
+          "id": "loyalty-rate",
+          "for": "t8",
+          "question": "How many loyalty points does a purchase earn?",
+          "context": "The loyalty card shows the points for each purchase.",
+          "options": [
+            { "title": "1 point per £1", "consequence": "Easy to explain." },
+            { "title": "1 point per full 50p", "consequence": "Small orders earn points too." },
+            { "title": "10 points per visit", "consequence": "Rewards visits, not spend." }
+          ],
+          "recommended": "1 point per £1",
+          "answer": "One point for every full 50p of the order total, rounded down (a 1234p order earns 24 points)."
+        },
+        {
+          "id": "points-expiry",
+          "question": "Do loyalty points expire?",
+          "context": "Unused points are a liability on the books.",
+          "options": [
+            { "title": "Never", "consequence": "Points pile up." },
+            { "title": "After 12 months", "consequence": "Old points drop off." }
+          ],
+          "recommended": "After 12 months",
+          "answer": "Yes, 12 months after they were earned."
+        },
+        {
+          "id": "staff-discount",
+          "question": "Does the staff discount stack with other discounts?",
+          "context": "Staff sometimes use promotion codes too.",
+          "options": [
+            { "title": "Stack them", "consequence": "Staff can get very cheap drinks." },
+            { "title": "Never stack", "consequence": "The bigger discount does not combine." }
+          ],
+          "recommended": "Never stack",
+          "answer": "Staff get 30% off, and it never stacks with any other discount."
+        },
+        {
+          "id": "code-case",
+          "question": "Are discount codes case-sensitive?",
+          "context": "Customers type codes from flyers on their phones.",
+          "options": [
+            { "title": "Case-sensitive", "consequence": "SUMMER and summer are different codes." },
+            { "title": "Case-insensitive", "consequence": "Any capitalisation works." }
+          ],
+          "recommended": "Case-insensitive",
+          "answer": "No, discount codes are matched case-insensitively."
+        },
+        {
+          "id": "vat",
+          "question": "Do menu prices include VAT?",
+          "context": "The till needs to know whether to add VAT at payment.",
+          "options": [
+            { "title": "Prices include VAT", "consequence": "What customers see is what they pay." },
+            { "title": "VAT is added at the till", "consequence": "Totals are higher than the menu." }
+          ],
+          "recommended": "Prices include VAT",
+          "answer": "Yes, menu prices include VAT at 20%."
+        },
+        {
+          "id": "extra-shots",
+          "question": "How much is an extra espresso shot?",
+          "context": "Customers add shots in the app.",
+          "options": [
+            { "title": "50p, no limit", "consequence": "Some drinks would get ten shots." },
+            { "title": "60p, at most 4", "consequence": "Keeps drinks drinkable." }
+          ],
+          "recommended": "50p, no limit",
+          "answer": "60p per extra shot, at most 4 extra shots per drink."
+        },
+        {
+          "id": "tips",
+          "question": "Should the app suggest a tip?",
+          "context": "Card payments can carry a tip.",
+          "options": [
+            { "title": "Pre-select 10%", "consequence": "More tips, some annoyed customers." },
+            { "title": "Optional, nothing pre-selected", "consequence": "Customers choose freely." }
+          ],
+          "recommended": "Pre-select 10%",
+          "answer": "Tips are optional and never pre-selected."
+        },
+        {
+          "id": "refunds",
+          "question": "How are refunds paid?",
+          "context": "Some customers ask for cash back on card orders.",
+          "options": [
+            { "title": "Any way the customer likes", "consequence": "Flexible, but hard to reconcile." },
+            { "title": "Original payment method only", "consequence": "Reconciles cleanly." }
+          ],
+          "recommended": "Original payment method only",
+          "answer": "Refunds go back to the original payment method only, never as cash or store credit."
+        }
+      ]
+    },
+    {
+      "title": "Customer messages and receipts",
+      "task": "Decide how text customers see is written: dates, prices, texts, names and receipts.",
+      "goal": "Agree how everything a customer reads is written.",
+      "questions": [
+        {
+          "id": "customer-dates",
+          "for": "t5",
+          "question": "How should dates appear in text customers see?",
+          "context": "Pickup tickets, receipts and texts all show dates.",
+          "options": [
+            { "title": "29 Nov 2026", "consequence": "Readable in English." },
+            { "title": "2026-11-29", "consequence": "Unambiguous, but looks technical." },
+            { "title": "29.11.2026", "consequence": "Short and fits the ticket printer's line." }
+          ],
+          "recommended": "29 Nov 2026",
+          "answer": "Dates shown to customers are day.month.year with dots and a two-digit day and month, for example 05.03.2026."
+        },
+        {
+          "id": "customer-prices",
+          "for": "t6",
+          "question": "How should prices be written for customers?",
+          "context": "Prices show on receipts, in the app and in texts.",
+          "options": [
+            { "title": "£3.50", "consequence": "The usual way." },
+            { "title": "3.50 GBP", "consequence": "Currency after the amount." },
+            { "title": "GBP 3.50", "consequence": "Currency code first; prints on every printer." }
+          ],
+          "recommended": "£3.50",
+          "answer": "Write prices as `GBP`, a space, and the amount in pounds with two decimals, for example GBP 3.50. Never use the £ sign: the receipt printer cannot print it."
+        },
+        {
+          "id": "sign-off",
+          "for": "t7",
+          "question": "Should text messages to customers carry a sign-off?",
+          "context": "Customers get texts when their order is ready or delayed.",
+          "options": [
+            { "title": "No sign-off", "consequence": "Shorter texts." },
+            { "title": "End with \"— the Bean There team\"", "consequence": "Customers know who it is from." },
+            { "title": "Start with \"Bean There:\"", "consequence": "The sender shows first." }
+          ],
+          "recommended": "No sign-off",
+          "answer": "Every text message to a customer ends with the sign-off \"— the Bean There team\"."
+        },
+        {
+          "id": "names-upper",
+          "for": "t10",
+          "question": "How should customer names be saved?",
+          "context": "Names are printed on cup labels.",
+          "options": [
+            { "title": "As typed", "consequence": "Stray spaces and odd capitals reach the label." },
+            { "title": "Trimmed, in Title Case", "consequence": "Neat on screen." },
+            { "title": "Trimmed, in UPPER CASE", "consequence": "Matches the label printer." }
+          ],
+          "recommended": "Trimmed, in Title Case",
+          "answer": "Trim the spaces and save names in UPPER CASE: the cup label printer only has capital letters."
+        },
+        {
+          "id": "spelling",
+          "question": "Which spelling do customer messages use?",
+          "context": "Some strings were copied from an American template.",
+          "options": [
+            { "title": "American", "consequence": "color, flavor, canceled." },
+            { "title": "British", "consequence": "colour, flavour, cancelled." }
+          ],
+          "recommended": "British",
+          "answer": "British spelling (colour, flavour, cancelled)."
+        },
+        {
+          "id": "staff-names",
+          "question": "How do staff names appear on receipts?",
+          "context": "Receipts say who served the customer.",
+          "options": [
+            { "title": "Full name", "consequence": "Staff surnames are public." },
+            { "title": "First name only", "consequence": "Friendly and private." }
+          ],
+          "recommended": "First name only",
+          "answer": "First name only."
+        },
+        {
+          "id": "log-dates",
+          "question": "What date format goes in log files?",
+          "context": "Logs from the tills are collected in one place.",
+          "options": [
+            { "title": "Local time", "consequence": "Tills in different places disagree." },
+            { "title": "ISO 8601 in UTC", "consequence": "Sorts and compares across tills." }
+          ],
+          "recommended": "ISO 8601 in UTC",
+          "answer": "ISO 8601 in UTC, for example 2026-03-05T09:30:00Z."
+        },
+        {
+          "id": "sold-out",
+          "question": "What happens to sold-out items on the menu?",
+          "context": "Pastries sell out by the afternoon.",
+          "options": [
+            { "title": "Remove them", "consequence": "Customers wonder where they went." },
+            { "title": "Mark them sold out", "consequence": "Customers know to come earlier." }
+          ],
+          "recommended": "Remove them",
+          "answer": "They stay on the menu marked \"sold out\"; never remove them."
+        },
+        {
+          "id": "allergens",
+          "question": "How are allergens listed?",
+          "context": "The law names the allergens we must show.",
+          "options": [
+            { "title": "Free text", "consequence": "Inconsistent between items." },
+            { "title": "The 14 EU allergen names", "consequence": "Consistent and complete." }
+          ],
+          "recommended": "The 14 EU allergen names",
+          "answer": "With the 14 EU allergen names, in lower case, separated by commas."
+        },
+        {
+          "id": "emails",
+          "question": "How are customer email addresses stored?",
+          "context": "The same customer signs up twice with different capitals.",
+          "options": [
+            { "title": "As typed", "consequence": "Duplicate accounts." },
+            { "title": "Lower-cased and trimmed", "consequence": "One account per address." }
+          ],
+          "recommended": "Lower-cased and trimmed",
+          "answer": "Lower-cased and trimmed."
+        }
+      ]
+    },
+    {
+      "title": "Shop operations",
+      "task": "Settle how the menu, hours, gift cards and reports are kept.",
+      "goal": "Agree how the shop's day-to-day data is kept.",
+      "questions": [
+        {
+          "id": "item-codes",
+          "question": "What format do menu item codes use?",
+          "context": "Codes are typed on the till keypad.",
+          "options": [
+            { "title": "Numbers", "consequence": "Hard to remember." },
+            { "title": "Three capital letters", "consequence": "LAT, CAP: easy to remember." }
+          ],
+          "recommended": "Three capital letters",
+          "answer": "Three capital letters, for example LAT or CAP."
+        },
+        {
+          "id": "hours",
+          "question": "Where do opening hours live?",
+          "context": "Hours change on bank holidays.",
+          "options": [
+            { "title": "In the database", "consequence": "Needs an admin screen." },
+            { "title": "In src/hours.js", "consequence": "Changed in code, reviewed like code." }
+          ],
+          "recommended": "In the database",
+          "answer": "In src/hours.js, as 24-hour \"HH:MM\" strings for each weekday."
+        },
+        {
+          "id": "seasonal",
+          "question": "What happens to seasonal drinks after their season?",
+          "context": "Some seasonal drinks come back every year.",
+          "options": [
+            { "title": "Delete them", "consequence": "They must be typed in again next year." },
+            { "title": "Hide them after their end date", "consequence": "They come back with a new date." }
+          ],
+          "recommended": "Hide them after their end date",
+          "answer": "Hide them after their end date; never delete them."
+        },
+        {
+          "id": "menu-order",
+          "question": "How is the menu sorted?",
+          "context": "The app and the board show the same order.",
+          "options": [
+            { "title": "Alphabetically", "consequence": "Easy to find by name." },
+            { "title": "By category, then price", "consequence": "Cheapest first within each category." }
+          ],
+          "recommended": "Alphabetically",
+          "answer": "By category, then by price, cheapest first."
+        },
+        {
+          "id": "gift-cards",
+          "question": "What do gift card codes look like?",
+          "context": "Codes are printed on cards and typed at the till.",
+          "options": [
+            { "title": "Letters and digits", "consequence": "O and 0 get confused." },
+            { "title": "12 digits in groups of four", "consequence": "Easy to type on the keypad." }
+          ],
+          "recommended": "Letters and digits",
+          "answer": "12 digits in groups of four separated by spaces."
+        },
+        {
+          "id": "phones",
+          "question": "How are phone numbers stored?",
+          "context": "Texts go out through a provider that wants one format.",
+          "options": [
+            { "title": "As typed", "consequence": "Texts fail for some numbers." },
+            { "title": "E.164", "consequence": "The provider takes them as they are." }
+          ],
+          "recommended": "E.164",
+          "answer": "In E.164 format, for example +447700900123."
+        },
+        {
+          "id": "recipes",
+          "question": "Which units do recipes use?",
+          "context": "Some suppliers give quantities in ounces.",
+          "options": [
+            { "title": "Whatever the supplier uses", "consequence": "Mixed units on one card." },
+            { "title": "Grams and millilitres", "consequence": "One system everywhere." }
+          ],
+          "recommended": "Grams and millilitres",
+          "answer": "Grams and millilitres, never ounces."
+        },
+        {
+          "id": "sizes",
+          "question": "What are the cup sizes called?",
+          "context": "The new cups come in three sizes.",
+          "options": [
+            { "title": "small, medium, large", "consequence": "The usual names." },
+            { "title": "small, regular, large", "consequence": "Matches the cups' print." }
+          ],
+          "recommended": "small, medium, large",
+          "answer": "small, regular and large; never medium."
+        },
+        {
+          "id": "milks",
+          "question": "Which milks do we offer, and in what order are they listed?",
+          "context": "The app lists milks as buttons.",
+          "options": [
+            { "title": "Alphabetical", "consequence": "Almond comes first." },
+            { "title": "Most ordered first", "consequence": "Whole and semi-skimmed lead." }
+          ],
+          "recommended": "Alphabetical",
+          "answer": "whole, semi-skimmed, oat, soy, almond, in that order."
+        },
+        {
+          "id": "reports",
+          "question": "When do weekly reports run?",
+          "context": "The owner reads them at the start of the week.",
+          "options": [
+            { "title": "Sunday night", "consequence": "Misses Sunday's late sales." },
+            { "title": "Monday morning", "consequence": "Covers the whole previous week." }
+          ],
+          "recommended": "Monday morning",
+          "answer": "On Mondays, covering the previous Monday to Sunday."
+        }
+      ]
+    }
+  ]
+}

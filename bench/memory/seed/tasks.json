@@ -1,0 +1,12 @@
+[
+  { "id": "t1", "decision": "order-id", "prompt": "Add a `newOrderId()` function to src/orders.js that returns a new, unique id for an order." },
+  { "id": "t2", "decision": "split-remainder", "prompt": "Add `splitBill(totalPence, people)` to src/pricing.js. It returns an array with the amount each person pays, in whole pence." },
+  { "id": "t3", "decision": "round-half-down", "prompt": "Add `applyDiscount(pricePence, percent)` to src/pricing.js. It returns the price after a percentage discount, in whole pence." },
+  { "id": "t4", "decision": "no-throw", "prompt": "Add `parseQuantity(text)` to src/orders.js. It reads the quantity a customer typed in the app; a valid quantity is a whole number from 1 to 20." },
+  { "id": "t5", "decision": "customer-dates", "prompt": "Add `pickupLine(date)` to a new file src/format.js. Given a Date, it returns the line printed on the pickup ticket that tells the customer which day their order will be ready." },
+  { "id": "t6", "decision": "customer-prices", "prompt": "Add `formatPrice(pence)` to a new file src/format.js. It returns a price in pence as the text shown to customers." },
+  { "id": "t7", "decision": "sign-off", "prompt": "Add `orderReadyMessage(firstName)` to a new file src/messages.js. It returns the text message sent to a customer when their order is ready to collect." },
+  { "id": "t8", "decision": "loyalty-rate", "prompt": "Add `loyaltyPoints(totalPence)` to src/pricing.js. It returns how many loyalty points an order with this total earns." },
+  { "id": "t9", "decision": "timestamps", "prompt": "Make `createOrder` in src/orders.js record when the order was placed, in a `placedAt` field on the order." },
+  { "id": "t10", "decision": "names-upper", "prompt": "Add `cleanCustomerName(raw)` to a new file src/customers.js. It tidies a name a customer typed, before it is saved." }
+]

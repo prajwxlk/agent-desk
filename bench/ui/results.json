@@ -1,0 +1,1164 @@
+{
+  "title": "Agent desk UI benchmark: the desk vs Claude Code's terminal, with five sessions",
+  "date": "2026-11-29T16:09:25.698Z",
+  "desk": {
+    "commit": "edb99b3",
+    "server": {
+      "ok": true,
+      "engine": true,
+      "engineCommit": "c4edccfba9c9",
+      "surface": "executor",
+      "watcher": "ok"
+    },
+    "web": "next build + next start",
+    "viewport": {
+      "width": 1280,
+      "height": 800
+    },
+    "rounds": 5,
+    "sessionsAreFake": "desk/server/test/fake-claude.mjs (background runtime) and fake-claude-sdk.mjs through the real Agent SDK (host runtime); no real Claude Code session ran",
+    "setup": {
+      "sessions": [
+        {
+          "key": "question",
+          "title": "Write the README intro",
+          "runtime": "host",
+          "scenario": "ask",
+          "state": "Needs you: asks a question (desk_ask)"
+        },
+        {
+          "key": "permission",
+          "title": "Speed up the build",
+          "runtime": "host",
+          "scenario": "permission",
+          "state": "Needs you: waits on a Bash permission prompt"
+        },
+        {
+          "key": "holder",
+          "title": "Restyle the header",
+          "runtime": "bg",
+          "scenario": "edit:index.html",
+          "state": "Running: edits index.html and keeps working (holds the file in Native)"
+        },
+        {
+          "key": "waiter",
+          "title": "Fix the footer links",
+          "runtime": "bg",
+          "scenario": "edit:index.html",
+          "state": "Running: its edit of index.html was refused; works on something else and waits"
+        },
+        {
+          "key": "review",
+          "title": "Restyle the pricing page",
+          "runtime": "bg",
+          "scenario": "shots:<local page>",
+          "state": "Ready to review: changed index.html, before and after pictures taken"
+        }
+      ],
+      "home": [
+        {
+          "title": "Write the README intro",
+          "column": "needs",
+          "stateLine": "Question: Formal or friendly tone for the README?"
+        },
+        {
+          "title": "Speed up the build",
+          "column": "needs",
+          "stateLine": "Permission: wants to run a shell command: npm run build"
+        },
+        {
+          "title": "Fix the footer links",
+          "column": "running",
+          "stateLine": "Now: tidying the notes while it waits"
+        },
+        {
+          "title": "Restyle the header",
+          "column": "running",
+          "stateLine": "Now: changing index.html"
+        },
+        {
+          "title": "Restyle the pricing page",
+          "column": "review",
+          "stateLine": "Finished · checks passed"
+        }
+      ]
+    }
+  },
+  "claudeCodeSide": {
+    "source": "counted from the real CLI's --help (Claude Code installed here) and the official docs; not measured with sessions",
+    "sources": {
+      "installedVersion": "2.1.283 (Claude Code), the version on this machine",
+      "help": [
+        "cli/help.txt (claude --help)",
+        "cli/agents-help.txt (claude agents --help)",
+        "cli/attach-help.txt (claude attach --help)",
+        "cli/logs-help.txt (claude logs --help)"
+      ],
+      "docs": [
+        "https://code.claude.com/docs/en/agent-view",
+        "https://code.claude.com/docs/en/interactive-mode#review-changes-with-%2Fdiff",
+        "https://code.claude.com/docs/en/commands",
+        "https://code.claude.com/docs/en/permissions#add-a-comment-when-you-answer-a-permission-prompt"
+      ],
+      "docsFetched": "2026-11-29",
+      "versionNote": "The docs describe the current release. Some features they describe are newer than 2.1.283: attach and logs by name (2.1.290), the /diff panel (2.1.287), the n: filter (2.1.287), commands sent as a peek reply to a working session (2.1.290). Counts below follow the docs."
+    },
+    "measuredLatency": {
+      "command": "claude agents --json",
+      "version": "2.1.283 (Claude Code)",
+      "runsMs": [
+        148,
+        120,
+        125,
+        126,
+        124,
+        124,
+        124
+      ],
+      "medianMs": 124,
+      "note": "Output discarded (it lists the owner's own sessions); only the time is kept."
+    }
+  },
+  "klm": {
+    "operatorsS": {
+      "K": 0.28,
+      "P": 1.1,
+      "B": 0.1,
+      "H": 0.4,
+      "M": 1.35
+    },
+    "reference": "Card, Moran and Newell's Keystroke-Level Model; K for an average 40 wpm typist"
+  },
+  "flows": [
+    {
+      "id": 1,
+      "name": "See which sessions need you and why",
+      "desk": {
+        "source": "measured: Playwright drove the real desk UI (fake sessions)",
+        "path": "Open Home. The Needs you column lists each session with the reason on the card.",
+        "steps": 0,
+        "counts": {
+          "hovers": 0,
+          "clicks": 0,
+          "keys": 0,
+          "typedChars": 0
+        },
+        "screens": [
+          "Home"
+        ],
+        "actions": [],
+        "sameCountsEveryRound": true,
+        "uiTimeMs": {
+          "median": 43,
+          "min": 32,
+          "max": 59,
+          "runs": [
+            59,
+            43,
+            32,
+            50,
+            32
+          ]
+        },
+        "modelledHumanTimeS": {
+          "value": 0,
+          "ops": "",
+          "how": "KLM operators for the counted actions plus the measured median UI time. A model, not a measurement."
+        },
+        "evidence": {
+          "needsYou": [
+            [
+              "Docs site · Local",
+              "just now",
+              "Write the README intro",
+              "Question: Formal or friendly tone for the README?",
+              "0 of 2 tasks · 1 found"
+            ],
+            [
+              "API server · Local",
+              "just now",
+              "Speed up the build",
+              "Permission: wants to run a shell command: npm run build",
+              "0 of 1 tasks"
+            ]
+          ],
+          "toOpen": "Timed as a reload of Home. With Home already open there is nothing to do: it updates live. To open it: the tab `npm run desk` opens, or a bookmark."
+        },
+        "shots": [
+          "shots/01-needs-you.png"
+        ]
+      },
+      "claudeCode": {
+        "id": 1,
+        "name": "See which sessions need you and why",
+        "source": "from the CLI help and docs, not measured",
+        "supported": "yes",
+        "agentView": {
+          "how": "With agent view open, sessions waiting on you sit in the Needs input group (yellow); the top line counts sessions by state.",
+          "steps": [
+            "(agent view open) read the Needs input group"
+          ],
+          "commands": 0,
+          "screens": [
+            "agent view"
+          ],
+          "shows": "A one-line summary per row, written by a Haiku-class model. Docs: 'a blocked row shows the question it's asking'. Space opens a peek panel with the exact question.",
+          "klmOps": [],
+          "toOpen": {
+            "steps": [
+              "claude agents ⏎"
+            ],
+            "commands": 1,
+            "keystrokes": 14,
+            "modelledHumanTimeS": 5.27
+          },
+          "keystrokes": 0,
+          "modelledHumanTimeS": {
+            "value": 0,
+            "ops": "",
+            "how": "KLM operators for the counted keys only. The CLI's own response time is not included (not measured with sessions). A model, not a measurement."
+          }
+        },
+        "commands": {
+          "how": "`claude agents --json` lists each session's state and `waitingFor` (permission prompt, input needed, …) but not the question. `claude logs <id>` prints recent output for each waiting session.",
+          "steps": [
+            "claude agents --json ⏎",
+            "claude logs a1b2c3d4 ⏎",
+            "claude logs a1b2c3d4 ⏎"
+          ],
+          "commands": 3,
+          "screens": [
+            "shell"
+          ],
+          "klmOps": [
+            "M",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "M",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "M",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K"
+          ],
+          "keystrokes": 63,
+          "modelledHumanTimeS": {
+            "value": 21.69,
+            "ops": "M K K K K K K K K K K K K K K K K K K K K K M K K K K K K K K K K K K K K K K K K K K K M K K K K K K K K K K K K K K K K K K K K K",
+            "how": "KLM operators for the counted keys only. The CLI's own response time is not included (not measured with sessions). A model, not a measurement."
+          }
+        },
+        "notVerified": [
+          "What a Needs input row says for a permission prompt (the docs show only a question's row text).",
+          "Whether `claude logs` output shows the pending question or permission dialog."
+        ],
+        "docs": [
+          "https://code.claude.com/docs/en/agent-view"
+        ]
+      }
+    },
+    {
+      "id": 2,
+      "name": "See what each running session is doing right now",
+      "desk": {
+        "source": "measured: Playwright drove the real desk UI (fake sessions)",
+        "path": "Open Home. The Running column shows each session's live activity line; a clash shows under it.",
+        "steps": 0,
+        "counts": {
+          "hovers": 0,
+          "clicks": 0,
+          "keys": 0,
+          "typedChars": 0
+        },
+        "screens": [
+          "Home"
+        ],
+        "actions": [],
+        "sameCountsEveryRound": true,
+        "uiTimeMs": {
+          "median": 29,
+          "min": 27,
+          "max": 45,
+          "runs": [
+            28,
+            27,
+            30,
+            45,
+            29
+          ]
+        },
+        "modelledHumanTimeS": {
+          "value": 0,
+          "ops": "",
+          "how": "KLM operators for the counted actions plus the measured median UI time. A model, not a measurement."
+        },
+        "evidence": {
+          "running": [
+            [
+              "Shop front · Local",
+              "just now",
+              "Fix the footer links",
+              "Now: tidying the notes while it waits",
+              "Waiting for index.html · Restyle the header is editing it",
+              "0 of 2 tasks"
+            ],
+            [
+              "Shop front · Local",
+              "just now",
+              "Restyle the header",
+              "Now: changing index.html",
+              "0 of 2 tasks"
+            ]
+          ],
+          "note": "The Now line is the task the session last reported (desk_task 'doing'); the session page also shows Claude Code's latest activity line live."
+        },
+        "shots": [
+          "shots/02-running.png"
+        ]
+      },
+      "claudeCode": {
+        "id": 2,
+        "name": "See what each running session is doing right now",
+        "source": "from the CLI help and docs, not measured",
+        "supported": "yes",
+        "agentView": {
+          "how": "Working rows show what the session says it is doing. The row text updates at most every 15 s from the session's recent output, and the model writes a fresh summary at the end of each turn. Space on a row shows the full status sentence.",
+          "steps": [
+            "(agent view open) read the Working group"
+          ],
+          "commands": 0,
+          "screens": [
+            "agent view"
+          ],
+          "klmOps": [],
+          "keystrokes": 0,
+          "modelledHumanTimeS": {
+            "value": 0,
+            "ops": "",
+            "how": "KLM operators for the counted keys only. The CLI's own response time is not included (not measured with sessions). A model, not a measurement."
+          }
+        },
+        "commands": {
+          "how": "`claude logs <id>` for each running session (ids from `claude agents --json`).",
+          "steps": [
+            "claude logs a1b2c3d4 ⏎",
+            "claude logs a1b2c3d4 ⏎"
+          ],
+          "commands": 2,
+          "screens": [
+            "shell"
+          ],
+          "klmOps": [
+            "M",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "M",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K"
+          ],
+          "keystrokes": 42,
+          "modelledHumanTimeS": {
+            "value": 14.46,
+            "ops": "M K K K K K K K K K K K K K K K K K K K K K M K K K K K K K K K K K K K K K K K K K K K",
+            "how": "KLM operators for the counted keys only. The CLI's own response time is not included (not measured with sessions). A model, not a measurement."
+          }
+        },
+        "notVerified": [],
+        "docs": [
+          "https://code.claude.com/docs/en/agent-view"
+        ]
+      }
+    },
+    {
+      "id": "2b",
+      "name": "Detail for one running session",
+      "desk": {
+        "source": "measured: Playwright drove the real desk UI (fake sessions)",
+        "path": "Hover its card on Home: the preview shows goal, what it is doing now, changes and pictures.",
+        "steps": 1,
+        "counts": {
+          "hovers": 1,
+          "clicks": 0,
+          "keys": 0,
+          "typedChars": 0
+        },
+        "screens": [
+          "Home",
+          "Hover preview"
+        ],
+        "actions": [
+          "hover the \"Restyle the header\" card"
+        ],
+        "sameCountsEveryRound": true,
+        "uiTimeMs": {
+          "median": 327,
+          "min": 325,
+          "max": 332,
+          "runs": [
+            332,
+            327,
+            325,
+            332,
+            326
+          ]
+        },
+        "modelledHumanTimeS": {
+          "value": 2.8,
+          "ops": "M P",
+          "how": "KLM operators for the counted actions plus the measured median UI time. A model, not a measurement."
+        },
+        "evidence": {
+          "preview": [
+            "Everything else",
+            "Goal",
+            "Change index.html and keep the rest of the project tidy.",
+            "Now",
+            "Changing index.html",
+            "Changes",
+            "0 of 2 done",
+            "Before and after",
+            "Nothing captured yet",
+            "Suggested next",
+            "None yet",
+            "Context",
+            "Reads 0 notes"
+          ]
+        },
+        "shots": [
+          "shots/02b-running-preview.png"
+        ]
+      },
+      "claudeCode": {
+        "id": "2b",
+        "name": "Detail for one running session",
+        "source": "from the CLI help and docs, not measured",
+        "supported": "yes",
+        "agentView": {
+          "how": "Select its row and press Space: the peek panel shows the full status sentence (not the full transcript). Attach (→) to see the whole session.",
+          "steps": [
+            "↓ × k to its row (k = rows above it; 0 in the best case)",
+            "Space"
+          ],
+          "commands": 0,
+          "keystrokesRange": "1 to 5",
+          "screens": [
+            "agent view",
+            "peek panel"
+          ],
+          "klmOps": [
+            "M",
+            "K"
+          ],
+          "keystrokes": 1,
+          "modelledHumanTimeS": {
+            "value": 1.63,
+            "ops": "M K",
+            "how": "KLM operators for the counted keys only. The CLI's own response time is not included (not measured with sessions). A model, not a measurement."
+          }
+        },
+        "commands": {
+          "how": "`claude logs <id>`.",
+          "steps": [
+            "claude logs a1b2c3d4 ⏎"
+          ],
+          "commands": 1,
+          "screens": [
+            "shell"
+          ],
+          "klmOps": [
+            "M",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K"
+          ],
+          "keystrokes": 21,
+          "modelledHumanTimeS": {
+            "value": 7.23,
+            "ops": "M K K K K K K K K K K K K K K K K K K K K K",
+            "how": "KLM operators for the counted keys only. The CLI's own response time is not included (not measured with sessions). A model, not a measurement."
+          }
+        },
+        "notVerified": [],
+        "docs": [
+          "https://code.claude.com/docs/en/agent-view"
+        ]
+      }
+    },
+    {
+      "id": 3,
+      "name": "Answer a session's question",
+      "desk": {
+        "source": "measured: Playwright drove the real desk UI (fake sessions)",
+        "path": "On Home, hover the card under Needs you and click an option in its preview.",
+        "steps": 2,
+        "counts": {
+          "hovers": 1,
+          "clicks": 1,
+          "keys": 0,
+          "typedChars": 0
+        },
+        "screens": [
+          "Home",
+          "Hover preview with the question and its options"
+        ],
+        "actions": [
+          "hover the \"Write the README intro\" card",
+          "click the \"Friendly\" option"
+        ],
+        "sameCountsEveryRound": true,
+        "uiTimeMs": {
+          "median": 629,
+          "min": 568,
+          "max": 1143,
+          "runs": [
+            568,
+            629,
+            625,
+            1143,
+            1142
+          ]
+        },
+        "modelledHumanTimeS": {
+          "value": 5.7,
+          "ops": "M P M P B B",
+          "how": "KLM operators for the counted actions plus the measured median UI time. A model, not a measurement."
+        },
+        "evidence": {
+          "confirmed": "toast 'Answered: Friendly…'; the card left Needs you",
+          "column": "running"
+        },
+        "shots": [
+          "shots/03-answer-question.png"
+        ]
+      },
+      "claudeCode": {
+        "id": 3,
+        "name": "Answer a session's question",
+        "source": "from the CLI help and docs, not measured",
+        "supported": "yes",
+        "agentView": {
+          "how": "Select the row, Space to peek: the panel lists the choices by number above a reply input. Press the number, then Enter. No need to attach.",
+          "steps": [
+            "↓ × k to its row (0 in the best case)",
+            "Space",
+            "1",
+            "⏎"
+          ],
+          "commands": 0,
+          "keystrokesRange": "3 to 7",
+          "screens": [
+            "agent view",
+            "peek panel"
+          ],
+          "klmOps": [
+            "M",
+            "K",
+            "M",
+            "K",
+            "K"
+          ],
+          "keystrokes": 3,
+          "modelledHumanTimeS": {
+            "value": 3.54,
+            "ops": "M K M K K",
+            "how": "KLM operators for the counted keys only. The CLI's own response time is not included (not measured with sessions). A model, not a measurement."
+          }
+        },
+        "commands": {
+          "how": "`claude attach <id>` opens the session in the terminal; answer its dialog; Ctrl+Z drops back to the shell (← returns to agent view).",
+          "steps": [
+            "claude attach a1b2c3d4 ⏎",
+            "⏎ on the chosen option (↓ to move first)",
+            "Ctrl+Z"
+          ],
+          "commands": 1,
+          "screens": [
+            "shell",
+            "attached session"
+          ],
+          "klmOps": [
+            "M",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "M",
+            "K",
+            "M",
+            "K"
+          ],
+          "keystrokes": 25,
+          "modelledHumanTimeS": {
+            "value": 11.05,
+            "ops": "M K K K K K K K K K K K K K K K K K K K K K K K M K M K",
+            "how": "KLM operators for the counted keys only. The CLI's own response time is not included (not measured with sessions). A model, not a measurement."
+          }
+        },
+        "notVerified": [
+          "Which choice is focused first in Claude Code's own question dialog."
+        ],
+        "docs": [
+          "https://code.claude.com/docs/en/agent-view"
+        ]
+      }
+    },
+    {
+      "id": 4,
+      "name": "Answer a permission request",
+      "desk": {
+        "source": "measured: Playwright drove the real desk UI (fake sessions)",
+        "path": "On Home, click the card under Needs you; on its page, click Allow.",
+        "steps": 2,
+        "counts": {
+          "hovers": 0,
+          "clicks": 2,
+          "keys": 0,
+          "typedChars": 0
+        },
+        "screens": [
+          "Home",
+          "Session page with the permission card"
+        ],
+        "actions": [
+          "click the \"Speed up the build\" card",
+          "click \"Allow\""
+        ],
+        "sameCountsEveryRound": true,
+        "uiTimeMs": {
+          "median": 109,
+          "min": 90,
+          "max": 148,
+          "runs": [
+            114,
+            90,
+            148,
+            107,
+            109
+          ]
+        },
+        "modelledHumanTimeS": {
+          "value": 5.4,
+          "ops": "M P B B M P B B",
+          "how": "KLM operators for the counted actions plus the measured median UI time. A model, not a measurement."
+        },
+        "evidence": {
+          "command": "npm run build",
+          "choices": [
+            "Allow",
+            "Yes, and don't ask again for npm run build",
+            "Edit command",
+            "Deny"
+          ],
+          "confirmed": "toast 'Allowed. The session carries on.'; the card left Needs you"
+        },
+        "shots": [
+          "shots/04-permission.png"
+        ]
+      },
+      "claudeCode": {
+        "id": 4,
+        "name": "Answer a permission request",
+        "source": "from the CLI help and docs, not measured",
+        "supported": "yes, by attaching",
+        "agentView": {
+          "how": "A peek reply does not answer a permission prompt; the docs say to attach with → while the reply input is empty. Answer the dialog (Yes / Yes, and don't ask again / No), then ← to go back to agent view.",
+          "steps": [
+            "↓ × k to its row (0 in the best case)",
+            "→ (attach)",
+            "⏎ on Yes",
+            "← (back to agent view)"
+          ],
+          "commands": 0,
+          "keystrokesRange": "3 to 7",
+          "screens": [
+            "agent view",
+            "attached session"
+          ],
+          "klmOps": [
+            "M",
+            "K",
+            "M",
+            "K",
+            "M",
+            "K"
+          ],
+          "keystrokes": 3,
+          "modelledHumanTimeS": {
+            "value": 4.89,
+            "ops": "M K M K M K",
+            "how": "KLM operators for the counted keys only. The CLI's own response time is not included (not measured with sessions). A model, not a measurement."
+          }
+        },
+        "commands": {
+          "how": "`claude attach <id>`, answer the dialog, Ctrl+Z.",
+          "steps": [
+            "claude attach a1b2c3d4 ⏎",
+            "⏎ on Yes",
+            "Ctrl+Z"
+          ],
+          "commands": 1,
+          "screens": [
+            "shell",
+            "attached session"
+          ],
+          "klmOps": [
+            "M",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "M",
+            "K",
+            "M",
+            "K"
+          ],
+          "keystrokes": 25,
+          "modelledHumanTimeS": {
+            "value": 11.05,
+            "ops": "M K K K K K K K K K K K K K K K K K K K K K K K M K M K",
+            "how": "KLM operators for the counted keys only. The CLI's own response time is not included (not measured with sessions). A model, not a measurement."
+          }
+        },
+        "notVerified": [
+          "That Yes is the option focused when the dialog opens (the docs say 'move to Yes or No')."
+        ],
+        "docs": [
+          "https://code.claude.com/docs/en/agent-view",
+          "https://code.claude.com/docs/en/permissions#add-a-comment-when-you-answer-a-permission-prompt"
+        ]
+      }
+    },
+    {
+      "id": 5,
+      "name": "Review a finished session's change",
+      "desk": {
+        "source": "measured: Playwright drove the real desk UI (fake sessions)",
+        "path": "Click its card under Ready to review; open the before and after; open the files changed list.",
+        "steps": 5,
+        "counts": {
+          "hovers": 0,
+          "clicks": 4,
+          "keys": 1,
+          "typedChars": 0
+        },
+        "screens": [
+          "Home",
+          "Session page: summary, changes, before and after thumbnails",
+          "Before and after dialog",
+          "Changes dialog"
+        ],
+        "actions": [
+          "click the \"Restyle the pricing page\" card",
+          "click \"See the before and after in detail\"",
+          "key Escape (close the dialog)",
+          "click \"1 file changed\"",
+          "click \"Files\""
+        ],
+        "sameCountsEveryRound": true,
+        "uiTimeMs": {
+          "median": 664,
+          "min": 639,
+          "max": 686,
+          "runs": [
+            639,
+            664,
+            662,
+            686,
+            665
+          ]
+        },
+        "modelledHumanTimeS": {
+          "value": 12.9,
+          "ops": "M P B B M P B B M K M P B B M P B B",
+          "how": "KLM operators for the counted actions plus the measured median UI time. A model, not a measurement."
+        },
+        "evidence": {
+          "sessionPage": [
+            "Sessions / Pricing page · Local",
+            "Restyle the pricing page",
+            "Overview",
+            "Console",
+            "Mode",
+            "Accept edits",
+            "Open in Claude Code",
+            "GoalMake the README explain the project in one paragraph.0 of 2 checks metReads 0 notes",
+            "Finished just now · needs your review",
+            "Ready to merge?",
+            "Changed the page. Took the after picture. See the changes",
+            "Close the session",
+            "It leaves Home. Nothing is deleted.",
+            "Ask for a change",
+            "Reopens the session with your note.",
+            "Leave it open",
+            "Nothing is merged. Decide later.",
+            "Send",
+            "Changes",
+            "1 file changed, tests pass",
+            "Change the page",
+            "1 file",
+            "Before and after",
+            "1 of 1 captured",
+            "Change the page",
+            "Before",
+            "After",
+            "See the before and after in detail"
+          ],
+          "changesDialog": [
+            "Changes",
+            "Close",
+            "1 file changed and tests pass. Review line by line in Claude Code.",
+            "Change the page",
+            "Done · 1 file",
+            "Files",
+            "index.html",
+            "Open in Claude Code"
+          ],
+          "note": "The desk lists files, not line diffs; the Changes dialog says to review line by line in Claude Code."
+        },
+        "shots": [
+          "shots/05-review.png",
+          "shots/05-before-after.png",
+          "shots/05-files.png"
+        ]
+      },
+      "claudeCode": {
+        "id": 5,
+        "name": "Review a finished session's change",
+        "source": "from the CLI help and docs, not measured",
+        "supported": "partly: report and diff yes; before and after pictures no",
+        "agentView": {
+          "how": "Space on the finished row shows its result (the session's final report: what it did and where the work is). For files and diffs, attach and run /diff: a panel lists changed files with added and removed line counts and each file's diff (needs fullscreen rendering, a 110-column terminal, v2.1.287+; otherwise a diff dialog). No before and after pictures: Claude Code has no built-in place for them.",
+          "steps": [
+            "↓ × k to its row (k = rows above it)",
+            "Space (result)",
+            "→ (attach)",
+            "/diff ⏎",
+            "read; Esc",
+            "← (back)"
+          ],
+          "commands": 1,
+          "keystrokesRange": "10 to 14",
+          "screens": [
+            "agent view",
+            "peek panel",
+            "attached session",
+            "diff panel"
+          ],
+          "klmOps": [
+            "M",
+            "K",
+            "M",
+            "K",
+            "M",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "M",
+            "K",
+            "M",
+            "K"
+          ],
+          "keystrokes": 10,
+          "modelledHumanTimeS": {
+            "value": 9.55,
+            "ops": "M K M K M K K K K K K M K M K",
+            "how": "KLM operators for the counted keys only. The CLI's own response time is not included (not measured with sessions). A model, not a measurement."
+          }
+        },
+        "commands": {
+          "how": "`claude attach <id>`, `/diff`, then Ctrl+Z. Or git in the session's worktree under .claude/worktrees/.",
+          "steps": [
+            "claude attach a1b2c3d4 ⏎",
+            "/diff ⏎",
+            "Esc",
+            "Ctrl+Z"
+          ],
+          "commands": 2,
+          "screens": [
+            "shell",
+            "attached session",
+            "diff panel"
+          ],
+          "klmOps": [
+            "M",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "M",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "K",
+            "M",
+            "K",
+            "M",
+            "K"
+          ],
+          "keystrokes": 31,
+          "modelledHumanTimeS": {
+            "value": 14.08,
+            "ops": "M K K K K K K K K K K K K K K K K K K K K K K K M K K K K K K M K M K",
+            "how": "KLM operators for the counted keys only. The CLI's own response time is not included (not measured with sessions). A model, not a measurement."
+          }
+        },
+        "notVerified": [
+          "The /diff panel on the installed 2.1.283 (the docs say the panel needs 2.1.287 or later)."
+        ],
+        "docs": [
+          "https://code.claude.com/docs/en/agent-view",
+          "https://code.claude.com/docs/en/interactive-mode#review-changes-with-%2Fdiff",
+          "https://code.claude.com/docs/en/commands"
+        ]
+      }
+    },
+    {
+      "id": 6,
+      "name": "Hand a file from one session to another",
+      "desk": {
+        "source": "measured: Playwright drove the real desk UI (fake sessions)",
+        "path": "On Home the waiting session's card says which file and who holds it; click it, then Let it edit.",
+        "steps": 2,
+        "counts": {
+          "hovers": 0,
+          "clicks": 2,
+          "keys": 0,
+          "typedChars": 0
+        },
+        "screens": [
+          "Home",
+          "Session page with Files: waiting for index.html"
+        ],
+        "actions": [
+          "click the \"Fix the footer links\" card",
+          "click \"Let it edit\""
+        ],
+        "sameCountsEveryRound": true,
+        "uiTimeMs": {
+          "median": 166,
+          "min": 161,
+          "max": 175,
+          "runs": [
+            161,
+            174,
+            175,
+            165,
+            166
+          ]
+        },
+        "modelledHumanTimeS": {
+          "value": 5.5,
+          "ops": "M P B B M P B B",
+          "how": "KLM operators for the counted actions plus the measured median UI time. A model, not a measurement."
+        },
+        "evidence": {
+          "confirmed": "toast 'Handed over index.html…'; the session's Files list shows index.html, Editing",
+          "nativeHolderAfter": {
+            "Restyle the header": false,
+            "Fix the footer links": true
+          },
+          "waiterEditedAfterHandOver": true
+        },
+        "shots": [
+          "shots/06-let-it-edit.png",
+          "shots/06-handed-over.png"
+        ]
+      },
+      "claudeCode": {
+        "id": 6,
+        "name": "Hand a file from one session to another",
+        "source": "from the CLI help and docs, not measured",
+        "supported": "no",
+        "agentView": {
+          "how": "Claude Code has nothing like it. Background sessions write to their own git worktree by default, so two sessions never wait on one file: both change their copy and the clash shows up when you merge their branches, to resolve by hand. With worktree.bgIsolation set to none, both edit the same file with no warning. Nothing records who is editing a file or hands it over.",
+          "steps": [],
+          "commands": null,
+          "screens": [],
+          "klmOps": null,
+          "workaround": "Tell the sessions yourself: a peek reply to one ('wait, the other session is editing index.html'), and later another ('index.html is free now'). Nothing stops an edit in between.",
+          "keystrokes": null
+        },
+        "commands": null,
+        "notVerified": [],
+        "docs": [
+          "https://code.claude.com/docs/en/agent-view"
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+id,run,arm,features_in_code,features_in_readme,all_sessions_finished,wall_seconds,commits,commits_with_other_task_code,api_calls,output_tokens,native_refusals,handovers,cycles_broken
+n1,1,With Native,3,3,yes,91,2,0,50,19945,2,2,0
+n3,3,With Native,3,3,yes,89,2,1,57,22362,2,2,0
+n5,5,With Native,3,3,yes,91,0,0,61,20703,6,4,0
+b1,1,With Native before the fix,1,1,no,900,0,0,58,19184,13,0,0
+b3,3,With Native before the fix,1,1,no,900,0,0,75,24413,13,0,0
+b5,5,With Native before the fix,2,2,no,900,0,0,58,22725,8,3,0
+p2,2,Without Native,1,1,yes,59,3,2,16,8459,,,
+p4,4,Without Native,1,1,yes,49,2,1,18,8727,,,
+p6,6,Without Native,1,1,yes,37,4,1,13,6651,,,

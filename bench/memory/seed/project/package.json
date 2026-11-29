@@ -1,0 +1,10 @@
+{
+  "name": "bean-there",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Order and pricing helpers for the Bean There coffee shop's ordering app.",
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  }
+}

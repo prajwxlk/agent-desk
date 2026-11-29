@@ -1,0 +1,384 @@
+<meta name="dash-one-writer">
+<meta name="dash-form" content="freeform">
+<style>
+  .ab { display: flex; flex-direction: column; gap: var(--cds-gap-xl); max-width: 980px; }
+  .ab-head { display: flex; flex-direction: column; gap: var(--cds-gap-md); }
+  .ab-title { font-family: var(--font-anthropic-serif); font-weight: 400; font-size: var(--cds-font-size-title); margin: 0; text-wrap: balance; }
+  .ab-lede { color: var(--color-fg-muted); margin: 0; max-width: 68ch; }
+  .ab-findings { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--cds-gap-md); list-style: none; margin: 0; padding: 0; }
+  .ab-finding { background: var(--color-panel); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); padding: var(--cds-pad-lg); display: flex; flex-direction: column; gap: var(--cds-gap-sm); min-width: 0; }
+  .ab-finding h3 { margin: 0; font-size: var(--cds-font-size-body); font-weight: var(--cds-font-weight-medium); }
+  .ab-finding p { margin: 0; }
+  .ab-flag { align-self: flex-start; font-size: var(--cds-font-size-caption); padding: 2px 8px; border-radius: 999px; border: 1px solid currentColor; }
+  .ab-flag-bad { color: var(--color-bad); }
+  .ab-flag-ok { color: var(--color-ok); }
+  .ab-flag-warn { color: var(--color-warn); }
+  .ab-num { font-variant-numeric: tabular-nums; font-weight: var(--cds-font-weight-medium); }
+  .ab-section { display: flex; flex-direction: column; gap: var(--cds-gap-md); }
+  .ab-section h2 { font-family: var(--font-anthropic-serif); font-weight: 400; font-size: var(--cds-font-size-heading); margin: 0; text-wrap: balance; }
+  .ab-section > p { margin: 0; max-width: 72ch; }
+  .ab-muted { color: var(--color-fg-muted); }
+  .ab-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: var(--cds-gap-lg); }
+  .ab-chart-card { display: flex; flex-direction: column; gap: var(--cds-gap-sm); min-width: 0; }
+  .ab-chart-card h3 { margin: 0; font-size: var(--cds-font-size-body); font-weight: var(--cds-font-weight-medium); }
+  .ab-chart { position: relative; min-height: 120px; }
+  .ab-svg { display: block; overflow: visible; }
+  .ab-svg .ab-track { fill: var(--cds-chart-grid); }
+  .ab-svg .ab-bar-label { fill: var(--color-fg); font-size: var(--cds-font-size-caption); }
+  .ab-svg .ab-bar-value { fill: var(--cds-text-secondary); font-size: var(--cds-font-size-caption); font-variant-numeric: tabular-nums; }
+  .ab-tip { position: absolute; z-index: 2; pointer-events: none; max-width: 260px; background: var(--cds-surface-popover); border: 1px solid var(--cds-border); box-shadow: var(--cds-shadow-popover); border-radius: var(--cds-radius); padding: var(--cds-pad-sm) var(--cds-pad-md); font-size: var(--cds-font-size-caption); color: var(--color-fg); }
+  .ab-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: var(--cds-gap-md); }
+  .ab-two > div { border-top: 2px solid var(--color-border-line); padding-top: var(--cds-pad-md); display: flex; flex-direction: column; gap: var(--cds-gap-xs); min-width: 0; }
+  .ab-two h3 { margin: 0; font-size: var(--cds-font-size-body); font-weight: var(--cds-font-weight-medium); }
+  .ab-two p { margin: 0; }
+  .ab-table-wrap { overflow-x: auto; border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); }
+  .ab-table { border-collapse: collapse; width: 100%; font-size: var(--cds-font-size-caption); }
+  .ab-table th, .ab-table td { text-align: left; padding: var(--cds-pad-sm) var(--cds-pad-md); border-bottom: 1px solid var(--color-border-line); vertical-align: top; }
+  .ab-table th { font-weight: var(--cds-font-weight-medium); color: var(--color-fg-muted); white-space: nowrap; }
+  .ab-table td.n, .ab-table th.n { text-align: right; font-variant-numeric: tabular-nums; }
+  .ab-table tbody tr:last-child td { border-bottom: 0; }
+  .ab-details summary { cursor: pointer; font-weight: var(--cds-font-weight-medium); }
+  .ab-details ul { margin: var(--cds-gap-sm) 0 0; padding-left: 1.2em; display: flex; flex-direction: column; gap: var(--cds-gap-xs); max-width: 76ch; }
+</style>
+
+<div class="ab">
+  <header class="ab-head" id="summary">
+    <h1 class="ab-title">Agent desk benchmarks</h1>
+    <p class="ab-lede" data-read lang="en">Three tests of running parallel Claude Code sessions through Agent desk and Native, against Claude Code on its own. All sessions were real Claude Opus 5.5 sessions in Auto mode, run on 29 November 2026. With Native, three sessions changing one file kept every change and every session followed the person's earlier decisions. It takes about twice the time and tokens of Claude Code alone. A deadlock in the first version of the file claims was found by these tests and fixed.</p>
+    <ul class="ab-findings">
+      <li class="ab-finding" id="finding-edits">
+        <span class="ab-flag ab-flag-ok">Works, after a fix</span>
+        <h3>Three sessions, one file</h3>
+        <p>With Native, <span class="ab-num dash-skeleton" data-draw="val" data-source="edits_by_arm" data-field="mean_features" data-where="arm=With Native" data-fmt="dec">—</span> of 3 features survived on average, in about <span class="ab-num dash-skeleton" data-draw="val" data-source="edits_by_arm" data-field="mean_wall" data-where="arm=With Native" data-fmt="int">—</span> s per run. Without Native, the last writer won: <span class="ab-num dash-skeleton" data-draw="val" data-source="edits_by_arm" data-field="mean_features" data-where="arm=Without Native" data-fmt="dec">—</span> of 3. Before the fix, the claims deadlocked in <span class="ab-num dash-skeleton" data-draw="val" data-source="edits_by_arm" data-field="deadlocked_runs" data-where="arm=With Native before the fix" data-fmt="int">—</span> of <span class="ab-num dash-skeleton" data-draw="val" data-source="edits_by_arm" data-field="runs" data-where="arm=With Native before the fix" data-fmt="int">—</span> runs.</p>
+      </li>
+      <li class="ab-finding" id="finding-memory">
+        <span class="ab-flag ab-flag-ok">Works</span>
+        <h3>Earlier decisions</h3>
+        <p>Sessions on the desk followed <span class="ab-num dash-skeleton" data-draw="val" data-source="memory_by_arm" data-field="followed" data-where="arm=Native" data-fmt="int">—</span> of 10 earlier decisions without anyone writing them down, the same as a hand-written CLAUDE.md (<span class="ab-num dash-skeleton" data-draw="val" data-source="memory_by_arm" data-field="followed" data-where="arm=CLAUDE.md" data-fmt="int">—</span>). With no memory: <span class="ab-num dash-skeleton" data-draw="val" data-source="memory_by_arm" data-field="followed" data-where="arm=No memory" data-fmt="int">—</span>. The desk used <span class="ab-num dash-skeleton" data-draw="val" data-source="memory_by_arm" data-field="tokens_vs_claude_md" data-where="arm=Native" data-fmt="x">—</span> the tokens of CLAUDE.md.</p>
+      </li>
+      <li class="ab-finding" id="finding-ui">
+        <span class="ab-flag ab-flag-warn">Mixed</span>
+        <h3>Managing five sessions</h3>
+        <p>Seeing who needs you takes <span class="ab-num dash-skeleton" data-draw="val" data-source="ui_flows" data-field="desk_actions" data-where="flow=1" data-fmt="int">—</span> actions in the desk and <span class="ab-num dash-skeleton" data-draw="val" data-source="ui_flows" data-field="terminal_keys" data-where="flow=1" data-fmt="int">—</span> keystrokes with plain terminal commands. Claude Code's own agent view comes close on everyday flows. Only the desk can hand a file from one session to another or show before and after pictures.</p>
+      </li>
+    </ul>
+  </header>
+
+  <section class="ab-section" id="edits">
+    <h2>Three sessions changing one file at once</h2>
+    <p data-read lang="en">Three real sessions started at the same moment in the same folder. Each had to add one feature to <code>pricing.js</code> and describe it in <code>README.md</code>: yearly billing, a student discount, and prices in euros. Three runs went through the desk with Native's file claims and three ran as plain <code>claude -p</code> sessions. The first three desk runs found a deadlock in the claims; after the fix the desk runs were repeated, and both sets are shown. A run stopped after 15 minutes. A checker then tested the final files.</p>
+    <div class="ab-chart-card" id="edits-chart-card">
+      <h3>Features working in the final pricing.js, per run (of 3)</h3>
+      <div class="ab-chart dash-skeleton" id="edits-chart" data-draw="edits-chart" data-source="edits_runs"></div>
+    </div>
+    <div class="ab-two">
+      <div id="edits-native">
+        <h3>With Native</h3>
+        <p>A refused session works on its other task. A file is given back as soon as the task that used it is reported done, and goes straight to the session that has waited longest. Every run finished with all three features in both files. The sessions share one folder, so git stays messy: one commit carried another task's code.</p>
+      </div>
+      <div id="edits-before-fix">
+        <h3>With Native, before the fix</h3>
+        <p>A file was only given back when its session finished, and every task needed both files. A refused session worked on the other file first and claimed it, so two sessions each waited for the other's file. Nothing was overwritten, but every run hit the 15-minute limit with the work half done.</p>
+      </div>
+      <div id="edits-plain">
+        <h3>Without Native</h3>
+        <p>Every run finished in under a minute. Each session rewrote the files from the shell, so the last one to write won and the other two features were lost, while most sessions reported success. Sessions also switched git branches under each other, so commits picked up another task's code.</p>
+      </div>
+    </div>
+    <div class="ab-table-wrap">
+      <table class="ab-table" id="edits-table" data-source="edits_runs" data-row-key="id">
+        <thead><tr>
+          <th data-field="run">Run</th>
+          <th data-field="arm">Setup</th>
+          <th class="n" data-field="features_in_code">Features in pricing.js</th>
+          <th data-field="all_sessions_finished">Every session finished</th>
+          <th class="n" data-field="wall_seconds">Time (s)</th>
+          <th class="n" data-field="commits">Commits</th>
+          <th class="n" data-field="commits_with_other_task_code">With another task's code</th>
+          <th class="n" data-field="native_refusals">Edits refused by Native</th>
+          <th class="n" data-field="handovers">Files handed over</th>
+          <th class="n" data-field="api_calls">API calls</th>
+        </tr></thead>
+        <tbody data-draw="edits-rows"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="ab-section" id="memory">
+    <h2>Following decisions from earlier sessions</h2>
+    <p data-read lang="en">A small shop project carried 40 decisions the person had made in earlier sessions, each a convention a model would not pick on its own, such as order ids starting with <code>bt_</code> or prices rounding half down. Ten new tasks each needed one of them, without naming it. On the desk, the decisions lived in Native as answers to earlier sessions' questions. In the second setup the same decisions were written by hand into the project's CLAUDE.md. In the third, nothing carried them over.</p>
+    <div class="ab-charts">
+      <div class="ab-chart-card" id="memory-followed-card">
+        <h3>Decisions followed (of 10 tasks)</h3>
+        <div class="ab-chart dash-skeleton" id="memory-followed" data-draw="memory-followed" data-source="memory_by_arm"></div>
+      </div>
+      <div class="ab-chart-card" id="memory-tokens-card">
+        <h3>Tokens per session (median)</h3>
+        <div class="ab-chart dash-skeleton" id="memory-tokens" data-draw="memory-tokens" data-source="memory_by_arm"></div>
+      </div>
+    </div>
+    <p class="ab-muted" data-read lang="en">The decisions themselves took about the same room in both setups that had them. The desk's extra tokens come from its progress reporting: every session also announces its plan, each task and its finish, which doubles the number of calls.</p>
+    <div class="ab-table-wrap">
+      <table class="ab-table" id="memory-table" data-source="memory_by_arm" data-row-key="arm">
+        <thead><tr>
+          <th data-field="arm">Setup</th>
+          <th class="n" data-field="followed">Decisions followed</th>
+          <th class="n" data-field="done">Tasks done</th>
+          <th class="n" data-field="median_tokens">Tokens (median)</th>
+          <th class="n" data-field="median_api_calls">API calls (median)</th>
+          <th class="n" data-field="median_seconds">Time in s (median)</th>
+        </tr></thead>
+        <tbody data-draw="memory-rows"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="ab-section" id="ui">
+    <h2>Managing five sessions</h2>
+    <p data-read lang="en">Five sessions in different states: one asking a question, one waiting on a permission, one working, one finished with before and after pictures, and two wanting the same file. The desk was measured by driving its real screens with test sessions. Claude Code was counted from its own help and documentation, for its agent view (<code>claude agents</code>) and for plain commands such as <code>claude attach</code>. Seconds are keystroke-model estimates of a person's time, not measurements.</p>
+    <div class="ab-table-wrap">
+      <table class="ab-table" id="ui-table" data-source="ui_flows" data-row-key="flow">
+        <thead><tr>
+          <th data-field="name">Flow</th>
+          <th class="n" data-field="desk_actions">Desk: actions</th>
+          <th class="n" data-field="desk_screens">Desk: screens</th>
+          <th class="n" data-field="agent_view_keys">Agent view: keys</th>
+          <th class="n" data-field="terminal_keys">Plain commands: keys</th>
+          <th class="n" data-field="desk_modelled_s">Desk (s)</th>
+          <th class="n" data-field="agent_view_modelled_s">Agent view (s)</th>
+          <th class="n" data-field="terminal_modelled_s">Plain commands (s)</th>
+        </tr></thead>
+        <tbody data-draw="ui-rows"></tbody>
+      </table>
+    </div>
+    <div class="ab-two">
+      <div id="ui-desk-only">
+        <h3>Only in the desk</h3>
+        <p>Handing a file from one session to another (Let it edit), before and after pictures of a change, and answering a permission on the session's own page without attaching to it.</p>
+      </div>
+      <div id="ui-cc-only">
+        <h3>Only in Claude Code</h3>
+        <p>A line-by-line diff of a finished change (<code>/diff</code>). Claude Code also gives each background session its own worktree, so two sessions wanting one file only collide when their work is merged.</p>
+      </div>
+    </div>
+  </section>
+
+  <details class="ab-details" id="limits">
+    <summary>How the tests were run, and their limits</summary>
+    <ul>
+      <li>Every session ran Claude Opus 5.5 on Claude Code 2.1.332 in Auto mode, with the owner's own user settings and CLAUDE.md loaded in every setup.</li>
+      <li>The samples are small: 3 runs per setup for parallel edits and 10 tasks per setup for memory. The outcomes were very consistent, but treat the averages as rough.</li>
+      <li>In the parallel-edit runs, the harness answered every question with the session's own recommended option and never pressed Let it edit. A person watching the desk would likely have broken the deadlocks before the fix.</li>
+      <li>After the fix, only the desk runs were repeated: the runs without Native don't use any desk code. The fix was first tried in a version that broke two wait cycles caused by its own mistake; the final version shown here formed none.</li>
+      <li>The plain sessions wrote files from the shell, so Claude Code's own "file changed since it was read" check never came into play. The desk only claims files changed with Claude Code's edit tools; desk sessions followed the rule not to use the shell.</li>
+      <li>On the desk, every session received all 40 earlier decisions when it started, and no session needed to look anything up. The CLAUDE.md setup assumes someone wrote every decision down by hand.</li>
+      <li>The UI counts for Claude Code come from its help and documentation, not from timed sessions, and leave out its own response time. The Claude desktop app was not compared.</li>
+      <li>The runs used a Claude plan, so they were not billed per call. Token counts come from each session's own transcript, counted the same way in every setup.</li>
+    </ul>
+  </details>
+</div>
+
+<script>
+  // Per setup: the parallel-edit runs added up.
+  dash.calc('edits_by_arm', {
+    inputs: ['edits_runs'],
+    title: 'Parallel edits by setup',
+    description: "Per setup: runs, mean features left working in pricing.js, mean seconds per run, runs that deadlocked or finished, edits Native refused, files handed over, and commits carrying another task's code.",
+    fn: (runs) => ['With Native', 'With Native before the fix', 'Without Native'].map((arm) => {
+      const r = runs.filter((x) => x.arm === arm);
+      const sum = (k) => r.reduce((a, x) => a + (Number(x[k]) || 0), 0);
+      return {
+        arm,
+        runs: r.length,
+        mean_features: r.length ? Math.round((sum('features_in_code') / r.length) * 100) / 100 : null,
+        mean_wall: r.length ? Math.round(sum('wall_seconds') / r.length) : null,
+        finished_runs: r.filter((x) => x.all_sessions_finished === 'yes').length,
+        deadlocked_runs: r.filter((x) => x.all_sessions_finished === 'no').length,
+        refusals: sum('native_refusals'),
+        handovers: sum('handovers'),
+        commits: sum('commits'),
+        mixed_commits: sum('commits_with_other_task_code'),
+      };
+    }),
+  });
+
+  // Per setup: the memory sessions added up, with medians.
+  dash.calc('memory_by_arm', {
+    inputs: ['memory_sessions'],
+    title: 'Memory by setup',
+    description: 'Per setup: decisions followed and tasks done out of 10, median tokens, API calls and seconds per session, and tokens as a multiple of the CLAUDE.md setup.',
+    fn: (sessions) => {
+      const median = (xs) => {
+        const s = xs.filter((v) => Number.isFinite(v)).sort((a, b) => a - b);
+        if (!s.length) return null;
+        const m = s.length >> 1;
+        return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+      };
+      const rows = ['Native', 'CLAUDE.md', 'No memory'].map((arm) => {
+        const r = sessions.filter((x) => x.arm === arm);
+        return {
+          arm,
+          followed: r.filter((x) => x.decision_followed === 'yes').length,
+          done: r.filter((x) => x.task_done === 'yes').length,
+          median_tokens: median(r.map((x) => Number(x.tokens))),
+          median_api_calls: median(r.map((x) => Number(x.api_calls))),
+          median_seconds: median(r.map((x) => Number(x.wall_seconds))),
+        };
+      });
+      const base = rows.find((x) => x.arm === 'CLAUDE.md').median_tokens;
+      return rows.map((x) => ({ ...x, tokens_vs_claude_md: base ? Math.round((x.median_tokens / base) * 10) / 10 : null }));
+    },
+  });
+
+  window.abFmt = (kind, v) => {
+    if (v === null || v === undefined || v === '') return '—';
+    const n = Number(v);
+    if (kind === 'x') return `${n.toFixed(1)}×`;
+    if (kind === 'k') return n >= 1e6 ? `${(n / 1e6).toFixed(2)}M` : `${Math.round(n / 1000)}K`;
+    if (kind === 'dec') return n.toFixed(2);
+    if (kind === 'int') return d3.format(',')(Math.round(n));
+    return String(v);
+  };
+
+  // Shows a load failure or the placeholder in a drawing. True when the data is ready.
+  window.abReady = (el, status) => {
+    if (status === 'ok') { el.classList.remove('dash-skeleton'); return true; }
+    if (status === 'loading') { el.textContent = '—'; return false; }
+    el.classList.remove('dash-skeleton');
+    el.textContent = status === 'error' ? 'These results could not be loaded.' : '—';
+    return false;
+  };
+
+  // Horizontal bars, a label above each, the value printed at the end, a tooltip on point.
+  window.abBars = (el, items, opts) => {
+    el.replaceChildren();
+    const w = Math.max(220, el.clientWidth);
+    const rowH = 44;
+    const valW = 72;
+    const x = d3.scaleLinear().domain([0, opts.max]).range([0, w - valW]);
+    const svg = d3.select(el).append('svg')
+      .attr('class', 'ab-svg').attr('width', w).attr('height', items.length * rowH)
+      .attr('role', 'img').attr('aria-label', opts.aria);
+    const g = svg.selectAll('g').data(items).join('g').attr('transform', (d, i) => `translate(0,${i * rowH})`);
+    g.append('text').attr('class', 'ab-bar-label').attr('x', 0).attr('y', 13).text((d) => d.label);
+    g.append('rect').attr('class', 'ab-track').attr('x', 0).attr('y', 20).attr('width', w - valW).attr('height', 14).attr('rx', 3);
+    g.append('rect').attr('x', 0).attr('y', 20).attr('height', 14).attr('rx', 3)
+      .attr('width', (d) => Math.max(2, x(d.value))).attr('style', (d) => `fill:${d.color}`);
+    g.append('text').attr('class', 'ab-bar-value').attr('x', (d) => x(d.value) + 8).attr('y', 31).text((d) => opts.fmt(d.value));
+    const tip = document.createElement('div');
+    tip.className = 'ab-tip';
+    tip.hidden = true;
+    el.appendChild(tip);
+    g.on('pointerenter pointermove', (ev, d) => {
+      tip.textContent = d.tip;
+      tip.hidden = false;
+      const r = el.getBoundingClientRect();
+      let left = ev.clientX - r.left + 12;
+      if (left + tip.offsetWidth > r.width) left = Math.max(0, ev.clientX - r.left - tip.offsetWidth - 12);
+      tip.style.left = `${left}px`;
+      tip.style.top = `${ev.clientY - r.top + 14}px`;
+    }).on('pointerleave', () => { tip.hidden = true; });
+  };
+
+  dash.draw('val', (el) => {
+    const d = dash.data(el.dataset.source);
+    if (!abReady(el, d.status)) return;
+    const [k, raw] = (el.dataset.where || '').split('=');
+    const v = decodeURIComponent(raw || '');
+    const row = (d.data || []).find((r) => String(r[k]) === v);
+    el.textContent = abFmt(el.dataset.fmt, row ? row[el.dataset.field] : null);
+  });
+
+  dash.draw('edits-chart', (el) => {
+    const d = dash.data('edits_runs');
+    if (!abReady(el, d.status)) return;
+    const arms = ['With Native', 'With Native before the fix', 'Without Native'];
+    const colors = [dash.colors[0], 'var(--cds-chart-muted)', dash.colors[1]];
+    const rows = [...d.data].sort((a, b) => arms.indexOf(a.arm) - arms.indexOf(b.arm) || Number(a.run) - Number(b.run));
+    abBars(el, rows.map((r) => ({
+      label: `${r.arm} · run ${r.run}`,
+      value: Number(r.features_in_code),
+      color: colors[arms.indexOf(r.arm)],
+      tip: `Run ${r.run}, ${r.arm.toLowerCase()}: ${r.features_in_code} of 3 features working. Every session finished: ${r.all_sessions_finished}. ${r.wall_seconds} s.`,
+    })), { max: 3, fmt: (v) => `${v} of 3`, aria: 'Features working in the final pricing.js for each run, by setup.' });
+  });
+
+  dash.draw('memory-followed', (el) => {
+    const d = dash.data('memory_by_arm');
+    if (!abReady(el, d.status)) return;
+    abBars(el, d.data.map((r, i) => ({
+      label: r.arm,
+      value: r.followed,
+      color: dash.colors[i],
+      tip: `${r.arm}: followed the earlier decision in ${r.followed} of 10 tasks, finished ${r.done} of 10.`,
+    })), { max: 10, fmt: (v) => `${v} of 10`, aria: 'Earlier decisions followed out of 10 tasks, by setup.' });
+  });
+
+  dash.draw('memory-tokens', (el) => {
+    const d = dash.data('memory_by_arm');
+    if (!abReady(el, d.status)) return;
+    const max = d3.max(d.data, (r) => r.median_tokens) || 1;
+    abBars(el, d.data.map((r, i) => ({
+      label: r.arm,
+      value: r.median_tokens,
+      color: dash.colors[i],
+      tip: `${r.arm}: ${d3.format(',')(r.median_tokens)} tokens and ${r.median_api_calls} API calls per session (median).`,
+    })), { max: max * 1.05, fmt: (v) => abFmt('k', v), aria: 'Median tokens per session, by setup.' });
+  });
+
+  window.abRows = (tbody, rows, cols) => {
+    tbody.replaceChildren(...rows.map((r) => {
+      const tr = document.createElement('tr');
+      for (const c of cols) {
+        const td = document.createElement('td');
+        if (c.n) td.className = 'n';
+        td.textContent = c.fmt ? c.fmt(r[c.key], r) : (r[c.key] ?? '');
+        tr.appendChild(td);
+      }
+      return tr;
+    }));
+  };
+
+  window.abTableState = (tbody, status, cols) => {
+    if (status === 'ok') return true;
+    const tr = document.createElement('tr');
+    const td = document.createElement('td');
+    td.colSpan = cols;
+    td.textContent = status === 'error' ? 'These results could not be loaded.' : '—';
+    tr.appendChild(td);
+    tbody.replaceChildren(tr);
+    return false;
+  };
+
+  dash.draw('edits-rows', (tbody) => {
+    const d = dash.data('edits_runs');
+    if (!abTableState(tbody, d.status, 10)) return;
+    const blank = (v) => (v === null || v === '' ? 'n/a' : v);
+    abRows(tbody, d.data, [
+      { key: 'run' }, { key: 'arm' }, { key: 'features_in_code', n: true, fmt: (v) => `${v} of 3` },
+      { key: 'all_sessions_finished', fmt: (v) => (v === 'yes' ? 'Yes' : 'No, stopped at 15 min') },
+      { key: 'wall_seconds', n: true }, { key: 'commits', n: true }, { key: 'commits_with_other_task_code', n: true },
+      { key: 'native_refusals', n: true, fmt: blank }, { key: 'handovers', n: true, fmt: blank }, { key: 'api_calls', n: true },
+    ]);
+  });
+
+  dash.draw('memory-rows', (tbody) => {
+    const d = dash.data('memory_by_arm');
+    if (!abTableState(tbody, d.status, 6)) return;
+    abRows(tbody, d.data, [
+      { key: 'arm' }, { key: 'followed', n: true, fmt: (v) => `${v} of 10` }, { key: 'done', n: true, fmt: (v) => `${v} of 10` },
+      { key: 'median_tokens', n: true, fmt: (v) => d3.format(',')(v) }, { key: 'median_api_calls', n: true }, { key: 'median_seconds', n: true },
+    ]);
+  });
+
+  dash.draw('ui-rows', (tbody) => {
+    const d = dash.data('ui_flows');
+    if (!abTableState(tbody, d.status, 8)) return;
+    const na = (v) => (v === null || v === '' ? 'Not available' : v);
+    abRows(tbody, d.data, [
+      { key: 'name' }, { key: 'desk_actions', n: true }, { key: 'desk_screens', n: true },
+      { key: 'agent_view_keys', n: true, fmt: na }, { key: 'terminal_keys', n: true, fmt: na },
+      { key: 'desk_modelled_s', n: true }, { key: 'agent_view_modelled_s', n: true, fmt: na }, { key: 'terminal_modelled_s', n: true, fmt: na },
+    ]);
+  });
+</script>
