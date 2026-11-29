@@ -90,12 +90,13 @@ export async function startDeskServer(opts: DeskServerOptions = {}) {
 
     const tools = new DeskTools(repo, live, shots, (id) => notify(id));
 
-    // --- claims --- File claims in Native: claimed before each edit, given back when a session is done.
+    // --- claims --- File claims in Native: claimed before each edit, given back when its task or the session is done.
     const claims = new FileClaims(repo, live, log);
     claims.deliver = (id) => void actions.deliverPending(id);
     claims.onChange = (id) => notify(id);
     actions.onSessionDone = (id, why) => claims.releaseAll(id, why);
     tools.onFinish = (id) => claims.releaseAll(id, "the session reported that it is done");
+    tools.onTaskEnd = (id, task, status) => claims.releaseTask(id, task, status);
     view.heldFiles = (id) => claims.heldBy(id);
     const missingAfterShot = async (s: SessionRow): Promise<string | null> => {
       const [items, pairs] = await Promise.all([repo.listItems(s.id), repo.listShots(s.id)]);

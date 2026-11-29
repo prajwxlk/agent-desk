@@ -211,8 +211,9 @@ Child records were the alternative. They would make each check linkable, but not
 | Step | Native call (executor surface) |
 | --- | --- |
 | Claim before an edit | `coordination_write` `start_work.claim` `{record_id}` under the session's run. Already held by that run: `changed: false`. Held by another run: refused, `already claimed by run <key> (holder_tier=another_run_of_this_agent)` |
-| Release when the session is done | `coordination_write` `start_work.release` `{record_id}` under the holder's run |
-| Let it edit (same-account takeover) | `start_work.release` `{record_id, expected_holder_run_key: <holder's run>}` under the waiting session's run, then `start_work.claim` under the same run. A stale expectation is refused |
+| Release when its task or the session is done | `coordination_write` `start_work.release` `{record_id}` under the holder's run |
+| Hand a released file to the session that waited longest | `start_work.claim` `{record_id}` under that session's run, in the same step as the release (one lock per file in the desk) |
+| Let it edit, and breaking a wait cycle (same-account takeover) | `start_work.release` `{record_id, expected_holder_run_key: <holder's run>}` under the waiting session's run, then `start_work.claim` under the same run. A stale expectation is refused |
 | Who holds it | `coordination_read` `start_work.preview` `{record_id}` (`held_by_run_key`), or for every file at once `records_read` `query_record` with `include_coordination: true` (`work_state.target.run_key`, 50 a page) |
 
 The claim tuple is not in the logical `records` relation, and `agent_activity_claims` returns no rows for the desk's stdio caller. Each claim and release appends one `record.updated` event under the acting run, so the history of a file reads with SQL:
@@ -227,7 +228,14 @@ SELECT p.value AS path, e.created_at, e.run_key, s.name AS session
  ORDER BY e.local_seq
 ```
 
-Claims never expire. The desk releases a session's files on `desk_finish`, Stop, Close, a merge, SessionEnd, when Claude Code reports the session stopped or failed, and at start for sessions that are finished, closed, stopped, merged or ended. A refused edit (the clash) is live state and is never stored.
+Claims never expire, so the desk gives files back itself (changed 2026-11-29, after `bench/edits` deadlocked in every desk run):
+
+- **Per task.** When a claim is made, the desk notes the session's task in progress (its `in_progress` asked task, the most recently updated if there are several). A file handed to a session (below) is held for the task it was on when it was refused the file. Editing a file it already holds under another task does not move the claim: real sessions often edit a handed-over file while another task is in progress, then report the file's own task done. A claim with no task takes the task in progress at the session's next edit of that file. When the session reports a task `done` or `dropped` with `desk_task`, the desk releases the files claimed under that task, and any claim with no task noted. Claims under other tasks stay held. The task is kept in the desk's memory only, not in Native: after a desk restart every existing claim counts as "no task".
+- **When the session is done.** Every file it holds, on `desk_finish`, Stop, Close, a merge, SessionEnd, when Claude Code reports the session stopped or failed, and at start for sessions that are finished, closed, stopped, merged or ended.
+- **One waiter at a time.** A released file goes straight to the live session that has waited longest for it (the oldest refusal): the desk claims it under that session's run, clears its clash and sends "<path> is free now and is yours: you can edit it." It holds the file for the task it was on when it was refused. Every other waiter keeps waiting, now for the new holder. A waiter that is done, stopped or ended is skipped. Before this, every waiter was told "free now" at once, and two waiters of two files could each grab one and deadlock again.
+- **Wait cycles.** After each refused edit, and after each handover, the desk follows the waits: who holds the file, which file that holder waits for, who holds that, and so on (`findWaitCycle` in `claims.ts`). If the chain comes back, it is a cycle. The desk takes the wait whose waiter has waited longest, hands that file from its holder to its waiter with the same-account takeover, and tells the previous holder "<path> was handed to "<session>" so the two of you don't wait on each other. You'll be told when it is free again." The previous holder now waits for that file. If the refused session is the one handed the file, its edit goes ahead.
+
+Neither Native nor the desk stores the waits. A refused edit (the clash) is live state and is never stored.
 
 ## Links from the example run
 
